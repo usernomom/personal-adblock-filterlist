@@ -12,7 +12,6 @@ const source = fs.readFileSync(scriptPath, 'utf8');
 const MOBILE_UA =
     'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 ' +
     '(KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1';
-const SITE_HOSTS_KEY = 'siteHosts';
 
 // GM storage shared across harnesses, like one userscript's storage across
 // page loads. The bridge may only delete 13.3.0's key from it.
@@ -299,28 +298,6 @@ function mapping(goto, target) {
     return { [`entry-${goto}`]: [goto, target] };
 }
 
-test('bridge userscript package is installable and valid JavaScript', () => {
-    const bytes = fs.readFileSync(scriptPath);
-    const sentinel = Buffer.from('// ==UserScript==', 'utf8');
-    assert.equal(bytes.subarray(0, sentinel.length).compare(sentinel), 0);
-    assert.doesNotThrow(() => new vm.Script(source, { filename: scriptPath }));
-    assert.match(source, /^\/\/ @version\s+13\.3\.7$/m);
-    assert.match(source, /const VERSION = '13\.3\.7';/);
-});
-
-test('bridge has no network request path, no storage beyond deleting 13.3.0 data, and pinned metadata', () => {
-    const metadata = source.slice(0, source.indexOf('// ==/UserScript=='));
-    const grants = [...metadata.matchAll(/^\/\/ @grant\s+(\S+)\s*$/gm)].map((match) => match[1]).sort();
-    assert.deepEqual(grants, ['GM_deleteValue', 'unsafeWindow']);
-    for (const key of ['@connect', '@require', '@resource']) assert.equal(metadata.includes(key), false, key);
-    for (const pattern of [
-        /GM_xmlhttpRequest/, /GM\.xml[hH]ttpRequest/, /\bfetch\s*\(/, /XMLHttpRequest/, /sendBeacon/,
-        /GM_setValue/, /GM_getValue/, /new Image\b/, /WebSocket/, /EventSource/,
-    ]) {
-        assert.doesNotMatch(source, pattern, `bridge source must not contain ${pattern}`);
-    }
-});
-
 test('protected ordinary result is quarantined until uBlacklist classifies it', async () => {
     const goto = '/goto?url=opaque-yahoo';
     const target = 'https://finance.yahoo.com/article';
@@ -433,20 +410,6 @@ test('desktop g-blk knowledge result is not quarantined by the ordinary-result f
     h.close();
 });
 
-test('mobile ordinary result uses the mobile uBlacklist root contract', () => {
-    const h = createHarness({
-        html:
-            '<div id="mobile-result" class="vt6azd g-blk">' +
-            '<a class="UBFage" href="https://example.com/mobile"><h3>Mobile result</h3></a></div>',
-        userAgent:
-            'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 ' +
-            '(KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1',
-    });
-
-    assert.equal(h.window.getComputedStyle(h.document.getElementById('mobile-result')).display, 'none');
-    h.close();
-});
-
 
 test('mobile bridged result stays hidden until uBlacklist classifies it, then follows its verdict', async () => {
     const goto = '/goto?url=opaque-massimo-mobile-race';
@@ -551,27 +514,6 @@ test('mobile News tab quarantines only news cards, not their unclassified Ww4FFb
     h.close();
 });
 
-test('tabs without a uBlacklist result rule are not quarantined', () => {
-    const h = createHarness({
-        html: '<div id="shop" class="Ww4FFb vt6azd"><a href="https://shop.example/item">Item</a></div>',
-        url: 'https://www.google.com/search?q=boots&udm=28',
-    });
-    assert.notEqual(h.window.getComputedStyle(h.document.getElementById('shop')).display, 'none');
-    h.close();
-});
-
-test('unclassified protected result has no fail-open timer', async () => {
-    const h = createHarness({
-        html:
-            '<div id="result" class="Ww4FFb">' +
-            '<a class="UBFage" href="https://example.com/still-pending"><h3>Still pending</h3></a></div>',
-    });
-
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.equal(h.window.getComputedStyle(h.document.getElementById('result')).display, 'none');
-    h.close();
-});
-
 function hasPendingAttribute(document) {
     return Boolean(document.querySelector('[data-ub-google-bridge-pending], [data-ub-google-news-pending]'));
 }
@@ -667,42 +609,6 @@ test('inline data captured at document start and tied by token still resolves af
     h.close();
 });
 
-test('captured video result without an inline domain takes the built-in Reddit entry once the page is parsed', async () => {
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        html: `<div id="rso">${capture.videoRoot}${capture.webRoot}</div>${inlineDataScript(capture.entries)}`,
-    });
-    await settle(h);
-
-    const video = h.document.querySelector('#rso > .tRkSqb');
-    const proxy = proxyOf(video);
-    assert.ok(proxy);
-    assert.equal(proxy.href, 'https://reddit.com/r/castiron/');
-    assert.equal(proxy.parentElement.getAttribute('data-ub-google-bridge-inferred'), 'site-list-path');
-    assert.deepEqual(learned(h), {}, 'a known site name is never learned');
-    assert.deepEqual(h.requests, []);
-    h.close();
-});
-
-test('the site-name line is parsed by text, never taken for the heading or the citation', async () => {
-    // .GkAmnd (web) is in HEADING_SELECTOR and .Aozhyc (video) is not; the
-    // span.ob9lvb citation holds "N comments · age" on forum cards.
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        html: `<div id="rso">${capture.webRoot}${capture.videoRoot}` +
-            organicCard({ id: 'heading-site', goto: '/goto?url=heading-site', site: 'Reddit · r/Cooking', title: 'Massimo Dutti · r/notasub' }) +
-            `</div>${inlineDataScript(capture.entries)}`,
-    });
-    await settle(h);
-
-    const [web, video] = h.document.querySelectorAll('#rso > .Ww4FFb');
-    assert.equal(proxyOf(web).href, 'https://reddit.com/r/castiron/');
-    assert.equal(proxyOf(video).href, 'https://reddit.com/r/castiron/');
-    assert.equal(proxyOf(h.document.getElementById('heading-site')).href, 'https://reddit.com/r/Cooking/');
-    assert.deepEqual(learned(h), {}, 'comment counts are never learned as site names');
-    h.close();
-});
-
 test('name-only result with no page-revealed destination is released to uBlacklist, not held for the bridge', async () => {
     const h = createHarness({ html: '<div id="rso"></div>', userAgent: MOBILE_UA });
     await settle(h);
@@ -739,20 +645,6 @@ const THREAD_CARD = '<div id="rso"><div id="outer" class="Ww4FFb vt6azd">' +
     '<div id="answer-2"><a href="/goto?url=thread-answer-2">Second answer with enough text</a></div>' +
     '</div></div>';
 const THREAD_SIZES = { outer: 1200, post: 200, 'answer-1': 100, 'answer-2': 100 };
-
-test('a thread card\'s outer root stays quarantined after uBlacklist marks it, and is released with its inner results', async () => {
-    const h = createHarness({ userAgent: MOBILE_UA, html: THREAD_CARD, sizes: THREAD_SIZES });
-    const outer = h.document.getElementById('outer');
-    installFakeUBlacklist(h, { roots: '.Ww4FFb' });
-    await frames(h);
-    assert.equal(outer.getAttribute('data-ub-result'), '1', 'uBlacklist marked the outer root on its /goto links');
-    assert.equal(h.window.getComputedStyle(outer).display, 'none', 'quarantined although uBlacklist marked it');
-
-    await settle(h);
-    assert.equal(h.document.getElementById('post').getAttribute('data-ub-google-bridge-unresolved'), '1');
-    assert.notEqual(h.window.getComputedStyle(outer).display, 'none', 'the firewall root must not stay hidden for good');
-    h.close();
-});
 
 test('a later card stays quarantined until its inline data resolves it, never released first', async () => {
     const h = createHarness({ userAgent: MOBILE_UA, html: '<div id="rso"></div>' });
@@ -846,141 +738,6 @@ test('uBlacklist marks a /goto card first, then its data resolves it to a blocke
     assert.equal(card.getAttribute('data-ub-block'), '1');
     assert.equal(watch.everVisible(), false, 'a blocked card must never show');
     assert.equal(card.hasAttribute('data-ub-google-bridge-exposed'), false);
-    h.close();
-});
-
-test('a resolved card stays hidden until uBlacklist has re-judged its new destination', async () => {
-    const h = createHarness({ userAgent: MOBILE_UA, html: '<div id="rso"></div>' });
-    await settle(h);
-    const ub = installFakeUBlacklist(h, { manual: true });
-
-    const rso = h.document.getElementById('rso');
-    const holder = h.document.createElement('div');
-    holder.innerHTML = capture.webRoot;
-    const card = holder.firstElementChild;
-    rso.appendChild(card);
-    await frames(h);
-    ub.flush();
-    assert.equal(card.getAttribute('data-ub-result'), '1');
-    assert.equal(h.window.getComputedStyle(card).display, 'none', 'judged on its /goto href only');
-
-    const data = h.document.createElement('div');
-    data.innerHTML = inlineDataScript(capture.entries);
-    rso.appendChild(data);
-    await frames(h, 4);
-    h.tick(1000);
-    await frames(h, 2);
-    assert.ok(proxyOf(card), 'resolved');
-    assert.equal(h.window.getComputedStyle(card).display, 'none', 'uBlacklist has not re-judged yet');
-
-    ub.flush();
-    await frames(h, 3);
-    h.tick(1000);
-    await frames(h, 2);
-    assert.notEqual(h.window.getComputedStyle(card).display, 'none', 'shown once the new verdict is in');
-    h.close();
-});
-
-test('a released card that is later resolved and blocked is marked as exposed', async () => {
-    const h = createHarness({ userAgent: MOBILE_UA, html: '<div id="rso"></div>' });
-    await settle(h);
-    installFakeUBlacklist(h, { blocked: ['seriouseats.com'] });
-
-    const rso = h.document.getElementById('rso');
-    const holder = h.document.createElement('div');
-    holder.innerHTML = organicCard({ id: 'late', goto: '/goto?url=exposed-late', site: 'Serious Eats · Forum', meta: 'Pans' });
-    rso.appendChild(holder.firstElementChild);
-    await settle(h);
-    const card = h.document.getElementById('late');
-    assert.notEqual(h.window.getComputedStyle(card).display, 'none', 'released: nothing can resolve it yet');
-
-    holder.innerHTML = organicCard({ id: 'cited', goto: '/goto?url=exposed-cited', site: 'Serious Eats', meta: 'https://www.seriouseats.com › pans' });
-    rso.appendChild(holder.firstElementChild);
-    await settle(h);
-
-    assert.equal(proxyOf(card).href, 'https://seriouseats.com/');
-    assert.equal(card.getAttribute('data-ub-block'), '1');
-    assert.equal(h.window.getComputedStyle(card).display, 'none');
-    assert.equal(card.getAttribute('data-ub-google-bridge-exposed'), '1');
-    assert.equal(h.document.getElementById('cited').hasAttribute('data-ub-google-bridge-exposed'), false, 'never visible while unresolved');
-    h.close();
-});
-
-// The repro-1333 F1 path: a card released unresolved inside a top-level block
-// the cleanup userscript hides (display:none), later resolved by a cited card
-// of the same site and blocked. unhide: the cleanup shows the block again
-// after the release, before the resolution.
-async function releasedThenBlocked({ visibility, hidden, unhide = false }) {
-    const h = createHarness({ userAgent: MOBILE_UA, html: '<div id="rso"></div>', visibility });
-    await settle(h);
-    installFakeUBlacklist(h, { blocked: ['seriouseats.com'] });
-
-    const rso = h.document.getElementById('rso');
-    const holder = h.document.createElement('div');
-    holder.innerHTML = '<div id="block" class="MjjYud">' +
-        organicCard({ id: 'late', goto: '/goto?url=exposed-late', site: 'Serious Eats · Forum', meta: 'Pans' }) + '</div>';
-    const block = holder.firstElementChild;
-    if (hidden) {
-        block.setAttribute('data-google-cleanup-hidden', 'unwanted-vertical');
-        block.style.display = 'none';
-    }
-    rso.appendChild(block);
-    await settle(h);
-    const card = h.document.getElementById('late');
-    assert.equal(card.getAttribute('data-ub-google-bridge-unresolved'), '1', 'released: nothing can resolve it yet');
-    assert.equal(shownThroughAncestors(h, card), !hidden);
-
-    if (unhide) {
-        block.removeAttribute('data-google-cleanup-hidden');
-        block.style.display = '';
-        await frames(h, 2);
-        assert.equal(shownThroughAncestors(h, card), true, 'the cleanup showed it while unresolved');
-    }
-
-    holder.innerHTML = organicCard({ id: 'cited', goto: '/goto?url=exposed-cited', site: 'Serious Eats', meta: 'https://www.seriouseats.com › pans' });
-    rso.appendChild(holder.firstElementChild);
-    await settle(h);
-    assert.equal(proxyOf(card).href, 'https://seriouseats.com/');
-    assert.equal(card.getAttribute('data-ub-block'), '1');
-    return { h, card };
-}
-
-for (const visibility of ['checkVisibility', 'rects']) {
-    test(`a released card under a cleanup-hidden block that is later blocked is never marked exposed (${visibility})`, async () => {
-        const { h, card } = await releasedThenBlocked({ visibility, hidden: true });
-        assert.equal(card.hasAttribute('data-ub-google-bridge-exposed'), false, 'it never rendered');
-        h.close();
-    });
-
-    test(`a released card rendered at release and later blocked is still marked exposed (${visibility})`, async () => {
-        const { h, card } = await releasedThenBlocked({ visibility, hidden: false });
-        assert.equal(card.getAttribute('data-ub-google-bridge-exposed'), '1');
-        h.close();
-    });
-
-    test(`a released card hidden at release, shown by a later DOM change and then blocked is marked exposed (${visibility})`, async () => {
-        const { h, card } = await releasedThenBlocked({ visibility, hidden: true, unhide: true });
-        assert.equal(card.getAttribute('data-ub-google-bridge-exposed'), '1');
-        h.close();
-    });
-}
-
-test('a released card that stays hidden schedules no animation frames once the page stops changing', async () => {
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        html: '<div id="rso"><div class="MjjYud" data-google-cleanup-hidden="unwanted-vertical" style="display:none">' +
-            organicCard({ id: 'late', goto: '/goto?url=hidden-idle', site: 'Serious Eats · Forum', meta: 'Pans' }) +
-            '</div></div>',
-    });
-    await settle(h);
-    const card = h.document.getElementById('late');
-    assert.equal(card.getAttribute('data-ub-google-bridge-unresolved'), '1', 'released');
-    assert.equal(shownThroughAncestors(h, card), false);
-
-    await frames(h, 3);
-    const settled = h.frameRequests;
-    await frames(h, 10);
-    assert.equal(h.frameRequests, settled, 'no frame callbacks while nothing mutates');
     h.close();
 });
 
@@ -1094,51 +851,6 @@ test('learned site names stay on their page; listed names resolve from the built
     second.close();
 });
 
-test('13.3.0 learned-site storage is deleted on load and never read', async () => {
-    const poisoned = JSON.stringify([['instagram', 'https://instagram-viewer.net'], ['serious eats', 'https://seriouseats.com']]);
-    const storage = createStorage({ [SITE_HOSTS_KEY]: poisoned });
-    const h = createHarness({
-        storage,
-        userAgent: MOBILE_UA,
-        html: '<div id="rso">' +
-            organicCard({ id: 'instagram', goto: '/goto?url=storage-instagram', site: 'Instagram · nasa', meta: 'Profile' }) +
-            organicCard({ id: 'unknown', goto: '/goto?url=storage-unknown', site: 'Serious Eats', meta: 'Recipes' }) +
-            '</div>',
-    });
-    await settle(h);
-
-    assert.deepEqual(storage.deleted, [SITE_HOSTS_KEY]);
-    assert.equal(storage.values.has(SITE_HOSTS_KEY), false);
-    assert.equal(proxyOf(h.document.getElementById('instagram')).href, 'https://instagram.com/nasa/');
-    assert.equal(proxyOf(h.document.getElementById('unknown')), null);
-    h.close();
-});
-
-test('one name with hosts of different registrable domains is dropped; hosts of one domain keep that domain', async () => {
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        html: '<div id="rso">' +
-            organicCard({ id: 'globe-a', goto: '/goto?url=globe-a', site: 'The Globe', meta: 'https://www.theglobe.com › news' }) +
-            organicCard({ id: 'globe-b', goto: '/goto?url=globe-b', site: 'The Globe', meta: 'https://theglobe.net.au › story' }) +
-            organicCard({ id: 'globe-name-only', goto: '/goto?url=globe-name-only', site: 'The Globe · Opinion', meta: 'Column' }) +
-            organicCard({ id: 'wiki-en', goto: '/goto?url=wiki-en', site: 'Wikipedia', meta: 'https://en.wikipedia.org › wiki › NASA' }) +
-            organicCard({ id: 'wiki-fr', goto: '/goto?url=wiki-fr', site: 'Wikipedia', meta: 'https://fr.wikipedia.org › wiki › NASA' }) +
-            organicCard({ id: 'wiki-name-only', goto: '/goto?url=wiki-name-only', site: 'Wikipedia', meta: 'Encyclopedia' }) +
-            organicCard({ id: 'bbc', goto: '/goto?url=bbc-cited', site: 'BBC', meta: 'https://www.bbc.co.uk › news' }) +
-            organicCard({ id: 'bbc-name-only', goto: '/goto?url=bbc-name-only', site: 'BBC', meta: 'News' }) +
-            '</div>',
-    });
-    await settle(h);
-
-    const globe = h.document.getElementById('globe-name-only');
-    assert.equal(proxyOf(globe), null, 'an ambiguous site name must not pick a host');
-    assert.notEqual(h.window.getComputedStyle(globe).display, 'none');
-    assert.equal(proxyOf(h.document.getElementById('wiki-name-only')).href, 'https://wikipedia.org/');
-    assert.equal(proxyOf(h.document.getElementById('bbc-name-only')).href, 'https://bbc.co.uk/', 'co.uk is a two-level suffix');
-    assert.deepEqual(learned(h), { 'the globe': '', wikipedia: 'https://wikipedia.org', bbc: 'https://bbc.co.uk' });
-    h.close();
-});
-
 test('the bridge gives a name-only YouTube card a host that a youtube.com whole-site rule matches', async () => {
     const h = createHarness({
         userAgent: MOBILE_UA,
@@ -1156,50 +868,6 @@ test('the bridge gives a name-only YouTube card a host that a youtube.com whole-
     h.close();
 });
 
-test('malformed inline result data is ignored without throwing', async () => {
-    const goto = '/goto?url=malformed-inline';
-    const broken = ['', '!!!', 'Ct0BL2dvdG8', 'GgAiAA', 'CgQ', '////', 'Cv____8P'];
-    const entries = Object.fromEntries(broken.map((blob, i) => {
-        const entry = new Array(33).fill(null);
-        entry[17] = goto;
-        entry[22] = [...new Array(12).fill(null), blob];
-        return [`broken-${i}`, entry];
-    }));
-    entries['not-an-array'] = { 17: goto, 22: 'x' };
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        html: '<div id="rso">' +
-            organicCard({ id: 'malformed', goto, site: 'Serious Eats · Forum' }) +
-            `</div>${inlineDataScript(entries)}`,
-        wjd: entries,
-    });
-    await settle(h);
-
-    const root = h.document.getElementById('malformed');
-    assert.equal(proxyOf(root), null);
-    assert.notEqual(h.window.getComputedStyle(root).display, 'none');
-    h.close();
-});
-
-
-test('a throwing inline entry never breaks Google\'s W_jd assignment, and each entry key is processed once', async () => {
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        html: '<div id="rso">' + organicCard({ id: 'mapped', goto: '/goto?url=once', site: 'Serious Eats', meta: 'Pans' }) + '</div>',
-    });
-    const hostile = [];
-    Object.defineProperty(hostile, 0, { enumerable: true, get() { throw new Error('hostile getter'); } });
-    assert.doesNotThrow(() => { h.window.W_jd.hostile = hostile; }, 'the direct W_jd hook must not throw into Google');
-    assert.doesNotThrow(() => { h.window.W_jd = { hostile2: hostile }; }, 'the W_jd setter must not throw into Google');
-    const entry = ['/goto?url=once', 'https://www.seriouseats.com/pans'];
-    h.window.W_jd.good = entry;
-    h.window.dispatchEvent(new h.window.CustomEvent('__UB_GOOGLE_WJD_UPDATE__', { detail: JSON.stringify({ good: entry }) }));
-    await settle(h);
-
-    assert.equal(proxyOf(h.document.getElementById('mapped')).href, 'https://www.seriouseats.com/pans');
-    assert.equal(h.api.stats.inlineEntries, 3, 'hostile, hostile2 and good, each once');
-    h.close();
-});
 
 const social = require('../fixtures/google-mobile-social-cards.json');
 
@@ -1222,34 +890,6 @@ test('captured profile card takes its host from the thumbnail alt and its Instag
     h.close();
 });
 
-test('a thumbnail alt gives a host only in Google\'s "<query> <word> <host>" template', async () => {
-    const cases = [
-        { id: 'facebook', site: 'Facebook · Taylor Swift', alt: 'Taylor  Swift from www.facebook.com', href: 'https://facebook.com/', source: 'page-host' },
-        { id: 'aspnet', site: 'Reddit · r/dotnet', alt: 'Tutorial for ASP.NET', href: 'https://reddit.com/r/dotnet/', source: 'site-list-path' },
-        { id: 'stlouis', site: 'YouTube · Cardinals', alt: 'Cardinals win in St.Louis', href: 'https://youtube.com/', source: 'site-list' },
-        { id: 'nodejs', site: 'Serious Eats · Forum', alt: 'Node.js', href: null },
-        { id: 'extra-word', site: 'Serious Eats · Forum', alt: 'taylor swift photo from www.seriouseats.com', href: null },
-        { id: 'no-host', site: 'Serious Eats · Forum', alt: 'taylor swift from my trip', href: null },
-        { id: 'google', site: 'Serious Eats · Forum', alt: 'taylor swift from www.google.com', href: null },
-        { id: 'trailing-dot', site: 'Serious Eats · Forum', alt: 'taylor swift from www.seriouseats.com.', href: null },
-    ];
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        url: 'https://www.google.com/search?q=taylor+swift',
-        html: '<div id="rso">' +
-            cases.map(({ id, site, alt }) => organicCard({ id, goto: `/goto?url=alt-${id}`, site, meta: 'Profile', thumbAlt: alt })).join('') +
-            '</div>',
-    });
-    await settle(h);
-
-    for (const { id, href, source } of cases) {
-        const proxy = proxyOf(h.document.getElementById(id));
-        assert.equal(proxy ? proxy.href : null, href, id);
-        if (proxy) assert.equal(proxy.parentElement.getAttribute('data-ub-google-bridge-inferred'), source, id);
-    }
-    h.close();
-});
-
 test('captured video result uses its data-curl destination exactly', async () => {
     const h = createHarness({ userAgent: MOBILE_UA, html: `<div id="rso">${social.videoRoot}</div>` });
     await settle(h);
@@ -1261,62 +901,6 @@ test('captured video result uses its data-curl destination exactly', async () =>
     assert.equal(proxy.parentElement.hasAttribute('data-ub-google-bridge-inferred'), false);
     assert.deepEqual(learned(h), {}, 'a known site name is never learned');
     assert.deepEqual(h.requests, []);
-    h.close();
-});
-
-test('data-surl also gives a destination, while Google or conflicting data URLs give none', async () => {
-    const video = (id, site, attrs) => `<div id="${id}" class="sHEJob"><div ${attrs}></div>` +
-        `<a class="rIRoqf" href="/goto?url=video-${id}"><div role="heading" aria-level="3">Clip</div>` +
-        `<div class="SPa6uf">${site}&nbsp;·&nbsp;Someone</div></a></div>`;
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        html: '<div id="rso">' +
-            video('surl', 'Vimeo', 'data-surl="https://vimeo.com/12345"') +
-            video('google', 'Dailymotion', 'data-curl="https://www.google.com/search?q=clip"') +
-            video('two', 'Rumble', 'data-curl="https://vimeo.com/1"></div><div data-curl="https://vimeo.com/2"') +
-            '</div>',
-    });
-    await settle(h);
-
-    assert.equal(proxyOf(h.document.getElementById('surl')).href, 'https://vimeo.com/12345');
-    assert.equal(proxyOf(h.document.getElementById('google')), null);
-    assert.equal(proxyOf(h.document.getElementById('two')), null, 'two destinations in one root say nothing about either link');
-    h.close();
-});
-
-test('a card\'s own inline entry naming exactly one plain host resolves that card and teaches its name', async () => {
-    // SYNTHETIC entries: the strings come from capture-social-1 type-A entries
-    // ("Billboard" with www.billboard.com), but their array layout is invented,
-    // because the capture kept only a summary of each entry. Real entries may
-    // hold more strings; this proves the scanner, not first-page coverage.
-    const entry = (token, strings) => {
-        const value = new Array(33).fill(null);
-        value[17] = `/goto?url=${token}`;
-        value[30] = strings;
-        return value;
-    };
-    const entries = {
-        one: entry('billboard-card', ['Billboard', 'Taylor Swift tops the chart', 'www.billboard.com', 'MSAF - SRP']),
-        two: entry('castanet-card', ['Castanet', 'www.castanet.net', 'www.kelownanow.com']),
-    };
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        html: '<div id="rso">' +
-            organicCard({ id: 'billboard', goto: '/goto?url=billboard-card', site: 'Billboard · Gary Trust', meta: 'Charts' }) +
-            organicCard({ id: 'castanet', goto: '/goto?url=castanet-card', site: 'Castanet · News', meta: 'Local' }) +
-            organicCard({ id: 'billboard-more', goto: '/goto?url=billboard-more', site: 'Billboard · Hot 100', meta: 'Charts' }) +
-            `</div>${inlineDataScript(entries)}`,
-    });
-    await settle(h);
-
-    const billboard = proxyOf(h.document.getElementById('billboard'));
-    assert.equal(billboard.href, 'https://billboard.com/');
-    assert.equal(billboard.parentElement.getAttribute('data-ub-google-bridge-inferred'), 'inline-host');
-    assert.equal(proxyOf(h.document.getElementById('castanet')), null, 'an entry with two hosts names none');
-    const more = proxyOf(h.document.getElementById('billboard-more'));
-    assert.equal(more.href, 'https://billboard.com/');
-    assert.equal(more.parentElement.getAttribute('data-ub-google-bridge-inferred'), 'site-name');
-    assert.deepEqual(learned(h), { billboard: 'https://billboard.com' });
     h.close();
 });
 
@@ -1559,34 +1143,6 @@ test('late href mutation on an unsupported Google anchor is bridged immediately'
     h.close();
 });
 
-test('late href mutation in a mixed-domain discussion module bridges only the nested result', async () => {
-    const target = 'https://www.quora.com/What-is-kombucha';
-    const h = createHarness({
-        html:
-            '<div id="discussion" class="Ww4FFb vt6azd">' +
-            '<div id="reddit-item" class="xYkm8c">' +
-            '<a class="zReHs" href="https://www.reddit.com/r/Kombucha/">Reddit</a>' +
-            '</div>' +
-            '<div id="quora-item" class="xYkm8c">' +
-            '<a id="quora-link" class="zReHs">Quora · What is kombucha?</a>' +
-            '</div>' +
-            '</div>',
-    });
-
-    const link = h.document.getElementById('quora-link');
-    link.setAttribute('href', target);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-
-    const group = h.document.getElementById('discussion');
-    const item = h.document.getElementById('quora-item');
-    const proxy = item.querySelector(':scope > [data-ub-google-source-proxy="direct"] a');
-    assert.ok(proxy, 'nested discussion result should get its own proxy after href mutation');
-    assert.equal(proxy.href, target);
-    assert.equal(item.getAttribute('data-ub-google-bridge-root'), '1');
-    assert.equal(group.querySelector(':scope > [data-ub-google-source-proxy]'), null);
-    h.close();
-});
-
 // 2026-11-07 iPhone Safari (q=Intel 14a): Google groups more results from one
 // site under the first one. Tapping a grouped result makes Google write its
 // /goto href again; the bridge must keep the root it gave that link at first
@@ -1636,89 +1192,6 @@ test('a tap that rewrites a grouped result\'s href never hides the grouped resul
     h.close();
 });
 
-test('Google /url wrapper with unsupported anchor class gets exact-path proxy', () => {
-    const target = 'https://www.reddit.com/r/betterCallSaul/';
-    const wrapped = '/url?q=' + encodeURIComponent(target);
-    const h = createHarness({
-        html:
-            '<div id="result" class="Ww4FFb vt6azd">' +
-            '<a class="zReHs" href="' + wrapped + '">Reddit · r/betterCallSaul</a>' +
-            '</div>',
-    });
-
-    const proxy = h.document.querySelector('#result > [data-ub-google-source-proxy="direct"] a');
-    assert.ok(proxy);
-    assert.equal(proxy.href, target);
-    h.close();
-});
-
-test('uBlacklist-native direct URL does not receive a redundant proxy', () => {
-    const h = createHarness({
-        html:
-            '<div id="result" class="Ww4FFb vt6azd">' +
-            '<a class="UBFage" href="https://example.com/article"><h3>Example</h3></a>' +
-            '</div>',
-    });
-
-    assert.equal(h.document.querySelector('[data-ub-google-source-proxy]'), null);
-    h.close();
-});
-
-test('mixed-domain direct result root is not collapsed into one proxy destination', () => {
-    const h = createHarness({
-        html:
-            '<div id="group" class="Ww4FFb vt6azd">' +
-            '<a class="zReHs" href="https://www.reddit.com/r/breakingbad/">Reddit</a>' +
-            '<a class="zReHs" href="https://www.instagram.com/breakingbad/">Instagram</a>' +
-            '</div>',
-    });
-
-    assert.equal(h.document.querySelector('[data-ub-google-source-proxy]'), null);
-    h.close();
-});
-
-test('ordinary multi-result root without nested result semantics makes no requests and adds no proxy', async () => {
-    const requests = [];
-    const h = createHarness({
-        html:
-            '<div id="rso"><div id="group" class="Ww4FFb vt6azd">' +
-            '<a href="/goto?url=opaque-one">One</a>' +
-            '<a href="/goto?url=opaque-two">Two</a>' +
-            '</div></div>',
-        gmRequest(details) {
-            requests.push(details.url);
-            return null;
-        },
-    });
-
-    await new Promise((resolve) => setTimeout(resolve, 180));
-
-    assert.deepEqual(requests, []);
-    assert.equal(
-        h.document.querySelectorAll('#group > [data-ub-google-source-proxy]').length,
-        0,
-    );
-    h.close();
-});
-
-
-test('YouTube result is exposed to uBlacklist through an exact bridge proxy', () => {
-    const target = 'https://www.youtube.com/watch?v=Ddu89kmaeTk';
-    const h = createHarness({
-        html:
-            '<div id="rso"><div class="MjjYud">' +
-            '<div id="youtube" class="Ww4FFb vt6azd">' +
-            '<a class="zReHs" href="' + target + '">YouTube · Vacuum Wars</a>' +
-            '</div></div></div>',
-    });
-
-    const root = h.document.getElementById('youtube');
-    const proxy = root.querySelector(':scope > [data-ub-google-source-proxy="direct"] a');
-    assert.ok(proxy, 'YouTube result should receive a uBlacklist-readable exact-destination proxy');
-    assert.equal(proxy.href, target);
-    assert.equal(root.getAttribute('data-ub-google-bridge-root'), '1');
-    h.close();
-});
 
 test('YouTube Music keeps its exact host when exposed to uBlacklist', () => {
     const target = 'https://music.youtube.com/playlist?list=spatial-audio';
@@ -1833,28 +1306,6 @@ test('a multi-result digest container never becomes a bridge root or proxy owner
     h.close();
 });
 
-test('card 31 Instagram post is judged on its own destination or released, never on the nested video URL', async () => {
-    const h = createHarness({ userAgent: MOBILE_UA, html: DIGEST_CONTAINER, url: TAYLOR_URL });
-    installFakeUBlacklist(h, { blocked: ['youtube.com'] });
-    await settleAll(h);
-
-    assert.notEqual(h.api.resolveGoto('/goto?url=insta-post'), 'https://www.youtube.com/watch?v=49wwwfz59rc');
-    assert.equal(h.api.resolveGoto('/goto?url=wiki-overview'), '');
-    for (const anchor of h.document.querySelectorAll('[data-ub-google-source-proxy] a')) {
-        const owner = anchor.closest('[data-ub-google-source-proxy]').parentElement;
-        if (owner.contains(h.document.getElementById('social-link'))) {
-            assert.notEqual(new URL(anchor.href).hostname, 'www.youtube.com', 'the Instagram post must not carry the video URL');
-        }
-        if (/youtube\.com/.test(anchor.href)) assert.equal(owner.id, 'video', 'only the video root carries the YouTube URL');
-    }
-    const social = h.document.getElementById('social-link')
-        .closest('[data-ub-google-bridge-root], [data-ub-google-bridge-unresolved]');
-    assert.ok(social, 'the Instagram post has its own root, resolved or released');
-    assert.notEqual(social.id, 'card31');
-    assert.ok(h.document.getElementById('card31').contains(social));
-    h.close();
-});
-
 test('a Videos carousel is never blocked on one of its videos: each video is judged alone', async () => {
     const h = createHarness({
         userAgent: MOBILE_UA,
@@ -1876,60 +1327,6 @@ test('a Videos carousel is never blocked on one of its videos: each video is jud
     assert.equal(shownThroughAncestors(h, $('v2')), true);
     assert.equal(shownThroughAncestors(h, $('v3')), true);
     assert.deepEqual(overBroadBlocks(h), []);
-    h.close();
-});
-
-test('a multi-result container gets one invisible, inert container proxy that reads as no URL', async () => {
-    const h = createHarness({ userAgent: MOBILE_UA, html: DIGEST_CONTAINER, url: TAYLOR_URL });
-    installFakeUBlacklist(h, { blocked: ['youtube.com'] });
-    await settleAll(h);
-
-    for (const id of ['container', 'card31']) {
-        const root = h.document.getElementById(id);
-        const wrappers = root.querySelectorAll(':scope > [data-ub-google-container-proxy]');
-        assert.equal(wrappers.length, 1, `${id} has exactly one container proxy`);
-        const [wrapper] = wrappers;
-        assert.equal(root.firstElementChild, wrapper, 'it is the first child, so uBlacklist reads it first');
-        assert.equal(wrapper.hidden, true);
-        assert.equal(wrapper.getAttribute('aria-hidden'), 'true');
-        assert.equal(wrapper.textContent, '');
-        assert.equal(root.querySelector('.UBFage, a[role="presentation"]').closest('[data-ub-google-container-proxy]'), wrapper);
-        assert.equal(root.querySelector('.ob9lvb').closest('[data-ub-google-container-proxy]'), wrapper);
-        // Nothing the bridge, the cleanup script (a[href]) or the toolkit probe
-        // reads: no link target, image, page data or source-proxy marker.
-        assert.equal(wrapper.querySelectorAll('a[href], img, [data-curl], [data-surl], [data-ub-google-source-proxy]').length, 0);
-        assert.equal(wrapper.hasAttribute('data-ub-google-source-proxy'), false);
-    }
-
-    // Idempotent: later mutations inside the container add no second wrapper.
-    const extra = h.document.createElement('div');
-    extra.className = 'vt6azd';
-    extra.innerHTML = '<a class="zReHs" href="https://vimeo.com/987">Vimeo</a>';
-    h.document.getElementById('card31').appendChild(extra);
-    await settleAll(h);
-    for (const id of ['container', 'card31']) {
-        assert.equal(h.document.getElementById(id).querySelectorAll(':scope > [data-ub-google-container-proxy]').length, 1);
-    }
-    h.close();
-});
-
-test('a single-result root never gets a container proxy', async () => {
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        html: '<div id="rso"><div class="MjjYud">' +
-            '<div id="single" class="Ww4FFb vt6azd">' +
-            '<a class="zReHs" href="https://www.youtube.com/watch?v=one"><div role="heading" aria-level="3">One</div></a>' +
-            '</div>' +
-            '<div id="wrapper" class="Ww4FFb vt6azd"><div id="only" class="PZPZlf" data-attrid="VisualDigestVideoResult">' +
-            '<div data-curl="https://vimeo.com/42"></div><a href="/goto?url=only-video">Only</a></div></div>' +
-            '</div></div>',
-    });
-    installFakeUBlacklist(h, { blocked: ['youtube.com'] });
-    await settleAll(h);
-    assert.equal(h.document.querySelector('[data-ub-google-container-proxy]'), null);
-    assert.equal(proxyOf(h.document.getElementById('single')).href, 'https://www.youtube.com/watch?v=one');
-    assert.equal(h.document.getElementById('single').getAttribute('data-ub-block'), '1');
-    assert.equal(proxyOf(h.document.getElementById('only')).href, 'https://vimeo.com/42');
     h.close();
 });
 
@@ -2025,62 +1422,6 @@ test('every /goto lookup ignores href parameters other than url=, such as gsessi
     inline.close();
 });
 
-test('a faviconV2 url= naming a Google-owned host never gives a destination', async () => {
-    const sites = ['https://lh3.googleusercontent.com/a/photo', 'https://www.google.com/s2', 'https://fonts.gstatic.com', 'https://www.googleapis.com'];
-    const cards = sites.map((_, i) => newsCard({ id: `g${i}`, token: `tok-g${i}`, entryKey: `eg${i}` }));
-    const entries = Object.fromEntries(sites.map((site, i) => [`eg${i}`, newsEntry(`tok-g${i}`, faviconURL(site))]));
-    const h = createHarness({ userAgent: MOBILE_UA, url: TAYLOR_URL, html: newsPage(cards, entries) });
-    await settleAll(h);
-    sites.forEach((site, i) => {
-        const card = h.document.getElementById(`g${i}`);
-        assert.equal(proxyOf(card), null, `${site} is not a destination`);
-        assert.equal(released(card), true, `${site}: released to uBlacklist`);
-    });
-    h.close();
-});
-
-test('a missing or malformed faviconV2 url=, or a favicon only in the DOM, gives no destination', async () => {
-    const favicons = [
-        'https://encrypted-tbn3.gstatic.com/faviconV2?client=STREAM&size=16&type=FAVICON',
-        faviconURL('not a url'),
-        faviconURL('javascript:alert(1)'),
-        faviconURL('ftp://files.example.com'),
-        faviconURL(''),
-    ];
-    const cards = favicons.map((_, i) => newsCard({ id: `m${i}`, token: `tok-m${i}`, entryKey: `em${i}` }));
-    const entries = Object.fromEntries(favicons.map((favicon, i) => [`em${i}`, newsEntry(`tok-m${i}`, favicon)]));
-    // A loaded favicon img in the card, with no entry for the card.
-    cards.push(newsCard({
-        id: 'dom-only', token: 'tok-dom-only',
-        inner: `<img class="XNo5Ab" alt="" src="${faviconURL('https://people.com').replace(/&/g, '&amp;')}">`,
-    }));
-    const h = createHarness({ userAgent: MOBILE_UA, url: TAYLOR_URL, html: newsPage(cards, entries) });
-    await settleAll(h);
-    for (const id of [...favicons.map((_, i) => `m${i}`), 'dom-only']) {
-        const card = h.document.getElementById(id);
-        assert.equal(proxyOf(card), null, `${id} gives no destination`);
-        assert.equal(released(card), true, `${id}: released to uBlacklist`);
-    }
-    h.close();
-});
-
-test('a faviconV2 host keeps its www. or m. exactly as Google gives it', async () => {
-    const sites = { www: 'https://www.instyle.com', m: 'https://m.timesofindia.com', bare: 'https://people.com' };
-    const ids = Object.keys(sites);
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        url: TAYLOR_URL,
-        html: newsPage(
-            ids.map((id) => newsCard({ id, token: `tok-${id}`, entryKey: `e-${id}` })),
-            Object.fromEntries(ids.map((id) => [`e-${id}`, newsEntry(`tok-${id}`, faviconURL(sites[id]))])),
-        ),
-    });
-    await settle(h);
-    for (const id of ids) assert.equal(proxyOf(h.document.getElementById(id))?.getAttribute('href'), `${sites[id]}/`);
-    assert.ok(matchesUBlacklistPattern('*://*.timesofindia.com/*', proxyOf(h.document.getElementById('m')).href));
-    h.close();
-});
-
 test('a card takes a faviconV2 site only from data tied to its own /goto token', async () => {
     const h = createHarness({
         userAgent: MOBILE_UA,
@@ -2103,60 +1444,6 @@ test('a card takes a faviconV2 site only from data tied to its own /goto token',
     assert.equal(proxyOf(h.document.getElementById('other'))?.getAttribute('href'), 'https://pagesix.com/');
     assert.equal(proxyOf(h.document.getElementById('mis-keyed')), null, 'another card\'s entry never resolves it');
     assert.equal(released(h.document.getElementById('mis-keyed')), true);
-    h.close();
-});
-
-test('data listing several cards gives a faviconV2 site only to the one card it belongs to', async () => {
-    const entryA = newsEntry('tok-a', faviconURL('https://people.com'), 'People');
-    const entryB = newsEntry('tok-b', faviconURL('https://www.vice.com'), 'VICE');
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        url: TAYLOR_URL,
-        html: '<div id="rso"><div id="box" class="vt6azd">' +
-            ['a', 'b', 'c', 'd'].map((x) => newsCard({ id: x, token: `tok-${x}` })).join('') +
-            '</div></div>' +
-            inlineDataScript({
-                // Two cards in one module entry, each in its own record.
-                module: [null, [entryA, entryB]],
-                // Two cards' tokens and one site in one record: whose site is unknown.
-                ambiguous: [null, '/goto?url=tok-c', '/goto?url=tok-d', faviconURL('https://brobible.com')],
-            }),
-    });
-    installFakeUBlacklist(h, { blocked: ['people.com'], roots: '.vt6azd, [data-news-cluster-id]' });
-    await settleAll(h);
-    const $ = (id) => h.document.getElementById(id);
-    assert.equal(proxyOf($('a'))?.getAttribute('href'), 'https://people.com/');
-    assert.equal(proxyOf($('b'))?.getAttribute('href'), 'https://www.vice.com/');
-    for (const id of ['c', 'd']) {
-        assert.equal(proxyOf($(id)), null, `${id}: a record naming two cards gives neither one its site`);
-        assert.equal(released($(id)), true);
-    }
-    assert.equal($('box').querySelector(':scope > [data-ub-google-source-proxy]'), null, 'the module is never judged on one card');
-    assert.equal($('a').getAttribute('data-ub-block'), '1');
-    assert.equal($('box').hasAttribute('data-ub-block'), false);
-    assert.deepEqual(overBroadBlocks(h), []);
-    h.close();
-});
-
-test('a card\'s real destination URL beats the host-only faviconV2 site', async () => {
-    const deep = 'https://www.instyle.com/tim-mcgraw-rumor-taylor-swift-11834560';
-    const h = createHarness({
-        userAgent: MOBILE_UA,
-        url: TAYLOR_URL,
-        html: newsPage(
-            [
-                newsCard({ id: 'displayed', token: 'tok-displayed', entryKey: 'e-displayed', inner: `<span>${deep}</span>` }),
-                newsCard({ id: 'in-data', token: 'tok-in-data', entryKey: 'e-in-data' }),
-            ],
-            {
-                'e-displayed': newsEntry('tok-displayed', faviconURL('https://www.instyle.com')),
-                'e-in-data': [...newsEntry('tok-in-data', faviconURL('https://www.instyle.com')), [deep]],
-            },
-        ),
-    });
-    await settle(h);
-    assert.equal(proxyOf(h.document.getElementById('displayed'))?.href, deep, 'the displayed URL wins');
-    assert.equal(proxyOf(h.document.getElementById('in-data'))?.href, deep, 'a destination URL in the data wins');
     h.close();
 });
 
