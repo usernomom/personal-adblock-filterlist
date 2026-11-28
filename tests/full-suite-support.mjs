@@ -1,4 +1,29 @@
 import { createSuite } from './live/suite-runner.mjs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+/** Git tree hash of the working tree (tracked, modified and untracked-not-ignored files), via a temporary index. */
+export function workingTreeHash(cwd) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'tree-hash-'));
+  const env = { ...process.env, GIT_INDEX_FILE: path.join(dir, 'index') };
+  const git = (...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
+  try {
+    git('read-tree', 'HEAD');
+    git('add', '-A');
+    return git('write-tree');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** True when a changed path or an added/removed filter-list line mentions google. */
+export function touchesGoogle(changedPaths, filterListDiff) {
+  return changedPaths.some(file => /google/i.test(file)) ||
+    filterListDiff.split(/\r?\n/).some(line =>
+      /^[+-]/.test(line) && !/^(\+\+\+|---)/.test(line) && /google/i.test(line));
+}
 
 export async function verifyNeonScript(script, { installedInNeon, installIntoNeon }) {
   const installed = (await installedInNeon()).find(row => row.name === script.name);

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Any push that changes userscripts, the filter list, tests, packages or hooks must pass the full
-# suite (deterministic + live Neon + live iPhone) on exactly what is pushed.
+# suite (deterministic + live Neon + live iPhone) on exactly what is pushed. The live Google
+# suites run only for changes that touch Google; the runner skips them otherwise.
 zero=0000000000000000000000000000000000000000
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$local_sha" = "$zero" ] && continue
@@ -20,6 +21,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     if [ "$(git rev-parse HEAD)" != "$local_sha" ] || [ -n "$(git status --porcelain)" ]; then
       echo 'pre-push: check out the pushed commit with a clean tree so the full suite tests exactly what is pushed.' >&2
       exit 1
+    fi
+    pass_file=$(git rev-parse --git-path full-suite-pass)
+    if [ -f "$pass_file" ] && [ "$(cat "$pass_file")" = "$(git rev-parse "$local_sha^{tree}")" ]; then
+      echo 'pre-push: full suite already passed on this exact tree; not rerunning.'
+      continue
     fi
     node tests/run-full-suite.mjs --base "$range_base" || { echo 'pre-push: full suite failed; push blocked.' >&2; exit 1; }
   fi

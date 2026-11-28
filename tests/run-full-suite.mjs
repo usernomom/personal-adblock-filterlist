@@ -12,21 +12,29 @@
  *   4. Deploy every changed userscript into Macaque on the iPhone.
  *   5. Live Neon suite (tests/live/google-smoke.mjs).
  *   6. Live iPhone Safari suite (iphone-safari-toolkit tests/ios/google_regression.py).
+ *   Steps 5 and 6 run only when the change touches Google: a changed file whose
+ *   path contains "google", or an added/removed adguard-personal.txt line that
+ *   contains "google" (case-insensitive). Otherwise each is reported as SKIP.
  *
  * Changed userscripts are the *.user.js files that differ from --base
  * (default origin/main), including uncommitted and untracked ones.
- * Environment: IPHONE_TOOLKIT (default ../iphone-safari-toolkit), PYTHON
+ * A fully passing run records the working-tree hash in the git path
+ * full-suite-pass; the pre-push hook skips the suite when it equals the pushed tree.
+ * Environment: IPHONE_TOOLKIT (default iphone-safari-toolkit beside the main checkout), PYTHON
  * (default python), NEON_DEBUG_HOST (default http://127.0.0.1:9223).
  */
-import { clickInstallButton, runScriptBatch, verifyNeonScript } from './full-suite-support.mjs';
-import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { clickInstallButton, runScriptBatch, touchesGoogle, verifyNeonScript, workingTreeHash } from './full-suite-support.mjs';
+import { execFileSync, spawn } from 'node:child_process';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const toolkit = path.resolve(process.env.IPHONE_TOOLKIT || path.join(repo, '..', 'iphone-safari-toolkit'));
+const git = (...gitArgs) => execFileSync('git', gitArgs, { cwd: repo, encoding: 'utf8' }).trim();
+// The main checkout's parent holds the toolkit, also when this runs inside .worktrees/<name>.
+const mainCheckout = path.dirname(git('rev-parse', '--path-format=absolute', '--git-common-dir'));
+const toolkit = path.resolve(process.env.IPHONE_TOOLKIT || path.join(mainCheckout, '..', 'iphone-safari-toolkit'));
 const python = process.env.PYTHON || 'python';
 const DEBUG_HOST = process.env.NEON_DEBUG_HOST || 'http://127.0.0.1:9223';
 const VIOLENTMONKEY = 'chrome-extension://jinjaccalgkegednnccohejagnlnfdag/';
@@ -59,8 +67,13 @@ async function mustRun(command, commandArgs, options) {
 }
 
 const results = [];
-async function step(name, task) {
+async function step(name, task, { skip = null } = {}) {
   console.log(`\n=== ${name} ===`);
+  if (skip) {
+    results.push({ name, status: 'skip', detail: skip });
+    console.log(`SKIP ${name} (${skip})`);
+    return;
+  }
   try {
     const detail = await task();
     results.push({ name, status: 'pass', detail });
@@ -200,14 +213,23 @@ await step('Deploy changed userscripts into Macaque (iPhone)', async () => {
   });
 });
 
-await step('Live Neon suite', () => mustRun(process.execPath, ['tests/live/google-smoke.mjs']));
+const changedPaths = (await mustRun('git', ['diff', '--name-only', base], { capture: true }))
+  .concat('\n', await mustRun('git', ['ls-files', '--others', '--exclude-standard'], { capture: true }))
+  .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+const filterListDiff = await mustRun('git', ['diff', base, '--', 'adguard-personal.txt'], { capture: true });
+const googleSkip = touchesGoogle(changedPaths, filterListDiff) ? null : 'change does not touch Google';
 
-await step('Live iPhone Safari suite', () => mustRun(python, ['tests/ios/google_regression.py'], { cwd: toolkit }));
+await step('Live Neon suite', () => mustRun(process.execPath, ['tests/live/google-smoke.mjs']), { skip: googleSkip });
 
-const ok = results.every(result => result.status === 'pass');
+await step('Live iPhone Safari suite', () => mustRun(python, ['tests/ios/google_regression.py'], { cwd: toolkit }), { skip: googleSkip });
+
+const ok = results.every(result => result.status !== 'fail');
 console.log('\n=== Full suite summary ===');
 for (const result of results) {
-  console.log(`${result.status.toUpperCase().padEnd(4)} ${result.name}${Array.isArray(result.detail) && result.detail.length ? `\n       ${result.detail.join('\n       ')}` : ''}${result.status === 'fail' ? `\n       ${result.detail}` : ''}`);
+  console.log(`${result.status.toUpperCase().padEnd(4)} ${result.name}${Array.isArray(result.detail) && result.detail.length ? `\n       ${result.detail.join('\n       ')}` : ''}${result.status === 'fail' ? `\n       ${result.detail}` : ''}${result.status === 'skip' ? ` (${result.detail})` : ''}`);
 }
 console.log(ok ? 'FULL SUITE PASSED' : 'FULL SUITE FAILED');
+const passFile = path.resolve(repo, git('rev-parse', '--git-path', 'full-suite-pass'));
+if (ok) await writeFile(passFile, workingTreeHash(repo));
+else await rm(passFile, { force: true });
 process.exitCode = ok ? 0 : 1;
