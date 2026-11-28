@@ -2,7 +2,7 @@
 ! Title: Personal AdGuard Filter List
 ! Description: Personal cosmetic, scriptlet, and network filters organized by website.
 ! Homepage: https://github.com/usernomom/personal-adblock-filterlist
-! Version: 2026.10.02.2
+! Version: 2026.11.27.1
 ! Expires: 1 day
 
 ! Walmart.ca
@@ -122,6 +122,24 @@ costco.ca#$#body:has(> .MuiDrawer-root:not(.MuiModal-hidden) [data-testid="drawe
 ! Costco Same-Day
 sameday.costco.ca##[role="region"][aria-label^="Results for"] > div:has(a[href*="/collections/"])
 sameday.costco.ca##[data-placements="unified"] > div:has(button[aria-label="Stop animation"])
+
+! Loblaw PC Express
+! Sponsored placements on the PC Express store sites (one web app for every Loblaw banner): sponsored product tiles,
+! sponsored media units and their empty grey ad slots, and the product page's sponsored "Featured Products" block.
+! Every rule skips the site's hidden ad-blocker bait blocks ([data-atl-root]): hiding them trips its ad-blocker detector.
+! Sponsored product tiles (source=sptd/sptc links; regular tiles use source=nspt): hide only the tile's own grid cell or list item.
+loblaws.ca,nofrills.ca,realcanadiansuperstore.ca,zehrs.ca,fortinos.ca,provigo.ca,maxi.ca,yourindependentgrocer.ca,valumart.ca,atlanticsuperstore.ca,newfoundlandgrocerystores.ca,independentcitymarket.ca,wholesaleclub.ca##[data-testid="product-grid-component"] > div:has(a[href*="source=spt"]):not([data-atl-root], [data-atl-root] *)
+loblaws.ca,nofrills.ca,realcanadiansuperstore.ca,zehrs.ca,fortinos.ca,provigo.ca,maxi.ca,yourindependentgrocer.ca,valumart.ca,atlanticsuperstore.ca,newfoundlandgrocerystores.ca,independentcitymarket.ca,wholesaleclub.ca##li:has(a[href*="source=spt"]):not(:has(li)):not([data-atl-root], [data-atl-root] *)
+! Filled sponsored media units (shoppable display, shoppable video, IAB banner, the cart's ad block).
+loblaws.ca,nofrills.ca,realcanadiansuperstore.ca,zehrs.ca,fortinos.ca,provigo.ca,maxi.ca,yourindependentgrocer.ca,valumart.ca,atlanticsuperstore.ca,newfoundlandgrocerystores.ca,independentcitymarket.ca,wholesaleclub.ca##[data-testid^="with-media-component"]:not([data-atl-root], [data-atl-root] *)
+loblaws.ca,nofrills.ca,realcanadiansuperstore.ca,zehrs.ca,fortinos.ca,provigo.ca,maxi.ca,yourindependentgrocer.ca,valumart.ca,atlanticsuperstore.ca,newfoundlandgrocerystores.ca,independentcitymarket.ca,wholesaleclub.ca##:is(div,section):has(> [data-testid^="with-media-component"]:only-child):not([data-atl-root], [data-atl-root] *)
+loblaws.ca,nofrills.ca,realcanadiansuperstore.ca,zehrs.ca,fortinos.ca,provigo.ca,maxi.ca,yourindependentgrocer.ca,valumart.ca,atlanticsuperstore.ca,newfoundlandgrocerystores.ca,independentcitymarket.ca,wholesaleclub.ca##.block-wrapper--block-type-block-ad-unit:not([data-atl-root], [data-atl-root] *)
+! Empty ad slots (the grey placeholder left while the ad request never settles).
+loblaws.ca,nofrills.ca,realcanadiansuperstore.ca,zehrs.ca,fortinos.ca,provigo.ca,maxi.ca,yourindependentgrocer.ca,valumart.ca,atlanticsuperstore.ca,newfoundlandgrocerystores.ca,independentcitymarket.ca,wholesaleclub.ca##:is(div,section):has(> .chakra-aspect-ratio:only-child > [data-testid="iab-ad-skeleton"]):not([data-atl-root], [data-atl-root] *)
+loblaws.ca,nofrills.ca,realcanadiansuperstore.ca,zehrs.ca,fortinos.ca,provigo.ca,maxi.ca,yourindependentgrocer.ca,valumart.ca,atlanticsuperstore.ca,newfoundlandgrocerystores.ca,independentcitymarket.ca,wholesaleclub.ca##:is(div,section):has(> :is(div,section):only-child > .chakra-aspect-ratio:only-child > [data-testid="iab-ad-skeleton"]):not([data-atl-root], [data-atl-root] *)
+loblaws.ca,nofrills.ca,realcanadiansuperstore.ca,zehrs.ca,fortinos.ca,provigo.ca,maxi.ca,yourindependentgrocer.ca,valumart.ca,atlanticsuperstore.ca,newfoundlandgrocerystores.ca,independentcitymarket.ca,wholesaleclub.ca##[data-testid="section"]:has(> [data-testid="shoppable-display-skeleton"]):not([data-atl-root], [data-atl-root] *)
+! Product page "Featured Products" block labelled Sponsored.
+loblaws.ca,nofrills.ca,realcanadiansuperstore.ca,zehrs.ca,fortinos.ca,provigo.ca,maxi.ca,yourindependentgrocer.ca,valumart.ca,atlanticsuperstore.ca,newfoundlandgrocerystores.ca,independentcitymarket.ca,wholesaleclub.ca#?#[data-testid="section"]:not(:has([data-testid="section"])):has([data-testid="sub-heading"]:contains(/^(Sponsored|Sponsorisé)$/))
 
 ! Outerwords
 ||outerwords.com^
