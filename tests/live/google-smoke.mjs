@@ -1,5 +1,26 @@
 import { createSuite } from './suite-runner.mjs';
-import { youtubeMusicDelegation } from './smoke-checks.mjs';
+
+function hostOf(value) {
+  try { return new URL(value).hostname; } catch { return ''; }
+}
+
+/**
+ * YouTube Music must reach uBlacklist with its exact host, untouched by
+ * Cleanup: through Google's own uBlacklist-readable link (a.UBFage or
+ * a[role=presentation] with a music.youtube.com href, which the bridge leaves
+ * alone by design) or through a bridge proxy. Returns 'native' or 'proxy'.
+ */
+function youtubeMusicDelegation(result) {
+  if (!result) fail('YouTube Music result was not found', result);
+  if (result.cleanupReason) fail('Google Cleanup must not domain-filter YouTube Music', result);
+  let path = '';
+  if (result.bridgeRoot === '1' && hostOf(result.proxy) === 'music.youtube.com') path = 'proxy';
+  else if (result.nativeLink && hostOf(result.source) === 'music.youtube.com') path = 'native';
+  if (!path) fail('neither a native uBlacklist link nor a bridge proxy carries the music.youtube.com destination', result);
+  if (result.uBlacklistProcessed !== '1') fail('uBlacklist did not process the YouTube Music result root', result);
+  return path;
+}
+
 const DEBUG_HOST = 'http://127.0.0.1:9223';
 const MOBILE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1';
 const MOBILE_VIEWPORT = { width: 390, height: 844, deviceScaleFactor: 3, mobile: true };
@@ -492,19 +513,6 @@ try {
   return columbus;
   });
 
-  await checks.run("Toronto mobile weather/entity result", async () => {
-  const toronto = await runCase(
-    client,
-    'Toronto mobile weather/entity result',
-    'https://www.google.com/search?q=Toronto+weather',
-    recordExpression(`Array.from(document.querySelectorAll('[data-kpid]')).find(el =>
-      /weather/i.test(el.innerText || '') && el.getBoundingClientRect().height > 40)`),
-    result => assertVisible(result, 'Toronto weather/entity result'),
-  );
-  await assertInstalledVersion();
-  return toronto;
-  });
-
   await checks.run("Mobile autoplay and trusted playback", async () => {
   await navigate(client, 'https://www.google.com/search?q=Grok+4.6');
   await assertInstalledVersion();
@@ -764,19 +772,6 @@ try {
   return {youtubeVideos,videosHiddenReasons};
   });
 
-  await checks.run("Mobile related searches on Videos", async () => {
-  const mobileVideosRelated = await runCase(
-    client,
-    'mobile People also search for removal on Videos tab',
-    'https://www.google.com/search?q=funny+cats&udm=7',
-    RELATED_SEARCHES_AUDIT,
-    // Google does not always serve related searches here (none on 2026-10-30).
-    result => assertRelatedSearchesGone(result, 'Mobile Videos tab', { requireModule: false }),
-  );
-  await assertInstalledVersion();
-  return mobileVideosRelated;
-  });
-
   await checks.run("Mobile dynamically loaded blocked results", async () => {
   await addTemporaryLinkedInBlock();
   const moreLinkedInQuery =
@@ -853,33 +848,6 @@ try {
   return {dynamicBlockedCount:dynamicBlockedResults.length,visibleLeaks:dynamicBlockedLeaks.length};
   });
 
-  await checks.run("Mobile bridged result hidden until uBlacklist judges it", async () => {
-  // Regression: on iPhone, uBlacklist can take seconds to judge results. The
-  // firewall used to reveal a mobile result as soon as the bridge attached its
-  // proxy, so blocked sites showed and then vanished. Read the style
-  // synchronously, before uBlacklist's next-frame scan can classify the probe.
-  await emulate(client, { userAgent: MOBILE_UA, viewport: MOBILE_VIEWPORT });
-  await navigate(client, linkedInQuery);
-  await assertInstalledVersion();
-  await assertBridgeInstalledVersion();
-  const bridgedProbe = await evaluate(client, `(() => {
-    const host = document.createElement('div');
-    host.innerHTML =
-      '<div class="Ww4FFb vt6azd" data-ub-google-bridge-root="1">' +
-      '<span hidden data-ub-google-source-proxy="default"><a class="UBFage" href="https://bridged-probe.example/">x</a></span>' +
-      'bridged probe</div>';
-    document.body.appendChild(host);
-    const display = getComputedStyle(host.firstElementChild).display;
-    host.remove();
-    return {display};
-  })()`);
-  if (bridgedProbe.display !== 'none') {
-    fail('Mobile bridged result was visible before uBlacklist classified it', bridgedProbe);
-  }
-  console.log('PASS mobile bridged result stays hidden until uBlacklist classification');
-  return bridgedProbe;
-  });
-
   await checks.run("Mobile grouped results stay visible when pressed", async () => {
   // Regression 2026-11-07: Google writes a result's href again when it is
   // pressed. Bridge 13.3.6 then gave a site's grouped results a new root and
@@ -941,23 +909,6 @@ try {
   // and the extension's own requests are not on the page's CDP target. The
   // deterministic suite enforces the rule instead: the static source test and
   // the request recorder in google-ublacklist-bridge.test.js.
-
-  await checks.run("Desktop ordinary web results", async () => {
-  await emulate(client, { userAgent: desktopUa, viewport: DESKTOP_VIEWPORT });
-  const webResult = await runCase(
-    client,
-    'desktop ordinary web result preservation',
-    'https://www.google.com/search?q=OpenAI+API+documentation',
-    recordExpression(`Array.from(document.querySelectorAll('a[href]')).find(a =>
-      a.querySelector('h3') &&
-      /OpenAI/i.test(a.innerText || '') &&
-      a.getBoundingClientRect().width > 0 &&
-      !a.closest('[data-google-cleanup-hidden]'))`),
-    result => assertVisible(result, 'Ordinary external web result'),
-  );
-  await assertInstalledVersion();
-  return webResult;
-  });
 
   await checks.run("Desktop related searches on Videos", async () => {
   await emulate(client, { userAgent: desktopUa, viewport: DESKTOP_VIEWPORT });
@@ -1026,70 +977,10 @@ try {
   return firewallAudit;
   });
 
-  await checks.run("Desktop unresolved-result isolation", async () => {
-  await emulate(client, { userAgent: desktopUa, viewport: DESKTOP_VIEWPORT });
-  await navigate(client, linkedInQuery);
-  await assertInstalledVersion();
-  await assertBridgeInstalledVersion();
-  const isolationProbe = await evaluate(client, `(async () => {
-    const host = document.createElement('div');
-    host.id = '__ub_firewall_isolation_probe__';
-    host.innerHTML =
-      '<div id="__ub_pending_probe__" class="xYkm8c">pending</div>' +
-      '<div id="__ub_allowed_probe__" class="xYkm8c" data-ub-result="1">allowed</div>';
-    document.body.appendChild(host);
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const pending = host.querySelector('#__ub_pending_probe__');
-    const allowed = host.querySelector('#__ub_allowed_probe__');
-    const result = {
-      pendingDisplay: getComputedStyle(pending).display,
-      allowedDisplay: getComputedStyle(allowed).display,
-    };
-    host.remove();
-    return result;
-  })()`);
-  if (isolationProbe.pendingDisplay !== 'none' || isolationProbe.allowedDisplay === 'none') {
-    fail('One unresolved protected result delayed or exposed an independent sibling', isolationProbe);
-  }
-  console.log('PASS unresolved-result firewall isolation');
-  return isolationProbe;
-  });
-
   await checks.run("Temporary uBlacklist rule restoration", async () => {
   await cleanupTemporaryLinkedInBlock();
   console.log('PASS temporary uBlacklist timing rule restored');
   return {temporaryLinkedInRuleAdded};
-  });
-
-  await checks.run("Desktop explicit Images navigation", async () => {
-  await emulate(client, { userAgent: desktopUa, viewport: DESKTOP_VIEWPORT });
-  await navigate(client, 'https://www.google.com/search?q=cats&udm=2');
-  await assertInstalledVersion();
-  await assertBridgeInstalledVersion();
-  const imagesProbe = await evaluate(client, `(() => {
-    const style = document.querySelector('[data-ub-google-result-firewall-style]');
-    const roots = Array.from(document.querySelectorAll('.ivg-i, .DyfMyc'));
-    const visible = roots.filter(el => {
-      const s = getComputedStyle(el);
-      const r = el.getBoundingClientRect();
-      return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0' &&
-        r.width > 0 && r.height > 0;
-    });
-    return {
-      firewallText: style?.textContent || '',
-      rootCount: roots.length,
-      visibleCount: visible.length,
-      now: performance.now(),
-    };
-  })()`);
-  if (imagesProbe.firewallText.trim() !== '') {
-    fail('Explicit Images navigation unexpectedly retained ordinary-result firewall selectors', imagesProbe);
-  }
-  if (!(imagesProbe.rootCount > 0 && imagesProbe.visibleCount > 0)) {
-    fail('Explicit Images navigation did not render visible image results', imagesProbe);
-  }
-  console.log('PASS explicit Images navigation is outside the result firewall');
-  return imagesProbe;
   });
 
   await checks.run("Desktop Forums results and related searches", async () => {

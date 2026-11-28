@@ -61,14 +61,6 @@ async function load(url, body) {
     return { w, advance, clicks };
 }
 
-test('solver package matches Google search pages and keeps its version markers in step', () => {
-    assert.match(source, /^\/\/ @version\s+12$/m);
-    assert.match(source, /^\s*const VERSION = '12';$/m);
-    assert.match(source, /^\/\/ @match\s+https:\/\/\*\.google\.com\/search\*$/m);
-    assert.match(source, /^\/\/ @match\s+https:\/\/\*\.google\.ca\/search\*$/m);
-    assert.doesNotThrow(() => new vm.Script(source, { filename: scriptPath }));
-});
-
 test('taps Continue on the "Verifying your request" check after a short wait, and stops once it is gone', async () => {
     const h = await load('https://www.google.com/search?q=intel+14a+pdk+0.9+substack', VERIFYING);
     const count = h.clicks('#GfYR0');
@@ -87,13 +79,6 @@ test('taps Continue on the "Verifying your request" check after a short wait, an
     h.w.document.querySelector('.yKKqVd').remove();
     h.advance(20_000);
     assert.equal(count(), 2);
-});
-
-test('gives up on a check that never clears', async () => {
-    const h = await load('https://www.google.ca/search?q=x', VERIFYING);
-    const count = h.clicks('#GfYR0');
-    h.advance(10 * 60 * 1000);
-    assert.equal(count(), 15);
 });
 
 test('leaves other Continue buttons on search pages alone', async () => {

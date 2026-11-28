@@ -7,7 +7,7 @@ npm ci
 npm test
 ~~~
 
-The jsdom tests in tests/deterministic/ exercise the actual .user.js packages, metadata, and behavior. These tests are useful for fast regressions but do not establish what an installed script does on a current website.
+The jsdom tests in tests/deterministic/ exercise the actual .user.js packages and behavior. These tests are useful for fast regressions but do not establish what an installed script does on a current website.
 
 ## Full suite: required for every change
 

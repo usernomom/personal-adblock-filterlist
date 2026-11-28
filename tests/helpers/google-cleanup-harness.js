@@ -65,19 +65,7 @@ function hiddenReason(node) {
     return node?.dataset?.googleCleanupHidden || null;
 }
 
-function isHidden(node) {
-    return Boolean(
-        node &&
-        hiddenReason(node) &&
-        node.style.getPropertyValue('display') === 'none'
-    );
-}
-
 module.exports = {
-    repoRoot,
-    scriptPath,
-    source,
     createHarness,
     hiddenReason,
-    isHidden,
 };

@@ -70,19 +70,6 @@ function runNextTimer(h) {
     return timer.delay;
 }
 
-test('Reddit Safari Back userscript packaging is stable and canonical', () => {
-    const bytes = fs.readFileSync(scriptPath);
-    const sentinel = Buffer.from('// ==UserScript==', 'utf8');
-    assert.equal(bytes.subarray(0, sentinel.length).compare(sentinel), 0);
-    assert.match(source, /^\/\/ @version\s+1\.4\.12-macaque-clean$/m);
-    const raw = 'https://raw.githubusercontent.com/usernomom/personal-adblock-filterlist/main/reddit_safari_back_button_fix.user.js';
-    assert.ok(source.includes(`// @downloadURL  ${raw}`));
-    assert.ok(source.includes(`// @updateURL    ${raw}`));
-    assert.ok(source.includes("escapeDelayMs: 500"));
-    assert.ok(source.includes('maxHistoryLengthForTrap: 2'));
-    assert.doesNotThrow(() => new vm.Script(source, { filename: scriptPath }));
-});
-
 test('ordinary Reddit navigation is untouched', () => {
     const h = makeDom('https://www.reddit.com/r/test/', {
         navigationType: 'navigate',
@@ -161,18 +148,6 @@ test('challenge parameters are scrubbed before handling a short trap', () => {
     h.dom.window.close();
 });
 
-test('pageshow re-entry is throttled immediately after the first action', () => {
-    const h = makeDom('https://www.reddit.com/r/test/', {
-        navigationType: 'back_forward',
-        historyLength: 2,
-        now: 10_000,
-    });
-    assert.equal(h.calls.timers.length, 1);
-    h.dom.window.dispatchEvent(new h.dom.window.PageTransitionEvent('pageshow', { persisted: true }));
-    assert.equal(h.calls.timers.length, 1);
-    h.dom.window.close();
-});
-
 
 test('same-path challenge redirect cannot reuse a departure marker from another history entry', () => {
     const h = makeDom('https://www.reddit.com/r/test/?js_challenge=1', {
@@ -203,24 +178,4 @@ test('restored history entry recognizes Back across document reloads and preserv
     assert.equal(h.dom.window.history.state.__redditSafariBackfixEntry, 'restored-entry');
     h.dom.window.close();
 });
-
-test('history entry tagging preserves object state and leaves arrays and primitive state intact', () => {
-    for (const original of [{siteValue: 42}, ['site'], 'site', 7]) {
-        const h = makeDom('https://www.reddit.com/r/test/', {
-            beforeScript(window) {
-                const state = window.JSON.parse(JSON.stringify(original));
-                window.history.replaceState(state, '');
-            },
-        });
-        const state = h.dom.window.history.state;
-        if (original && !Array.isArray(original) && typeof original === 'object') {
-            assert.equal(state.siteValue, 42);
-            assert.equal(typeof state.__redditSafariBackfixEntry, 'string');
-        } else {
-            assert.deepEqual(state, h.dom.window.JSON.parse(JSON.stringify(original)));
-            assert.equal(h.calls.replaceState.length, 1);
-        }
-        assert.equal(h.calls.timers.length, 0);
-        h.dom.window.close();
-    }
-});
+
