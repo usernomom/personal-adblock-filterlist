@@ -109,4 +109,68 @@ test('search compaction stays inside the actual Results section', async () => {
         dom.window.close();
     }
 });
-
+
+function setNaturalSize(image, width, height) {
+    Object.defineProperty(image, 'naturalWidth', { value: width });
+    Object.defineProperty(image, 'naturalHeight', { value: height });
+}
+
+// Live markup, 2026-12-02: the "Sponsored" label became an SVG image file
+// with a random file name and random alt text, inside <pv-tag> in product
+// cards and inside a plain block elsewhere.
+test('sponsored labels drawn as SVG image files are recognised', async () => {
+    const dom = new JSDOM(`<!doctype html>
+<html>
+<head></head>
+<body>
+  <main>
+    <div id="brand-banner">
+      <a href="/store/costco-canada/brands/soup">
+        <h2>The season's soup</h2>
+        <div><img id="banner-label" alt="Commercial offering" src="https://assets.example/assets/rspack/oTcVr24D-0a19b9be-v3.svg"></div>
+      </a>
+    </div>
+    <div id="payment-row">
+      <img id="payment-logo" alt="Card logo" src="https://assets.example/logos/card.svg">
+      <button>Change</button>
+    </div>
+    <div id="unloaded-row">
+      <img alt="Store logo" src="https://assets.example/logos/store.svg">
+      <button>Shop</button>
+    </div>
+    <ul>
+      <li id="image-labelled"><div data-item-card="true">
+        <img alt="Chicken wings" src="https://images.example/wings.png">
+        <h3>Chicken wings</h3>
+        <pv-tag><img alt="Partner highlight" src="https://assets.example/assets/rspack/3rLyYde8-0a19b9be-v3.svg"></pv-tag>
+      </div></li>
+      <li id="ordinary"><div data-item-card="true">
+        <img alt="Marketing board game" src="https://images.example/game.png">
+        <h3>Marketing board game</h3>
+      </div></li>
+    </ul>
+  </main>
+</body>
+</html>`, {
+        url: 'https://sameday.costco.ca/store/costco-canada/s?k=chips',
+        runScripts: 'outside-only',
+        pretendToBeVisual: true,
+    });
+    const { document } = dom.window;
+    const hidden = (id) => document.getElementById(id).classList.contains('instacart-cleanup-hidden');
+
+    setNaturalSize(document.getElementById('banner-label'), 61, 12);
+    setNaturalSize(document.getElementById('payment-logo'), 40, 24);
+    dom.window.eval(scriptSource);
+
+    try {
+        await waitFor(() => hidden('image-labelled'), 'the image-labelled product to be hidden');
+        await waitFor(() => hidden('brand-banner'), 'the image-labelled banner to be hidden');
+
+        assert.equal(hidden('ordinary'), false, 'a product without a label image must stay visible');
+        assert.equal(hidden('payment-row'), false, 'an SVG image that is not shaped like a text label is not a label');
+        assert.equal(hidden('unloaded-row'), false, 'outside product cards an SVG image is judged only once it has loaded');
+    } finally {
+        dom.window.close();
+    }
+});

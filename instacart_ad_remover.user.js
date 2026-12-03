@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Instacart Ad Remover
 // @description  Removes sponsored products and placements, compacts search results, and hides cart cross-sells.
-// @version      91
+// @version      92
 // @license      MIT
 // @match        https://*.instacart.ca/*
 // @match        https://*.instacart.com/*
@@ -19,15 +19,16 @@
  *
  * IC-1 Sponsored product cards. When a product card contains a sponsored
  *      signal (the ad-eligibility attribute; a tag or text reading
- *      "Sponsored", including Instacart's misspellings; or an image labelled
- *      sponsored), its list item (or the card) is hidden. Cards without a
- *      signal must stay visible.
- * IC-2 Sponsored placements outside cards. When a sponsored label sits
- *      outside any product card, the smallest containing placement is hidden:
- *      its block in the "Results for..." section, its block in a unified
- *      placement area, its article or placement container, or the smallest
- *      block containing it. Old-layout storefront placements with a sponsored
- *      signal and no product cards are also hidden.
+ *      "Sponsored", including Instacart's misspellings; an image labelled
+ *      sponsored; or a label image, IC-8), its list item (or the card) is
+ *      hidden. Cards without a signal must stay visible.
+ * IC-2 Sponsored placements outside cards. When a sponsored label (text, or
+ *      a loaded label image, IC-8) sits outside any product card, the
+ *      smallest containing placement is hidden: its block in the "Results
+ *      for..." section, its block in a unified placement area, its article
+ *      or placement container, or the smallest block containing it.
+ *      Old-layout storefront placements with a sponsored signal and no
+ *      product cards are also hidden.
  * IC-3 Search compaction. In the "Results for..." section, ordinary results
  *      from later lists (up to the next section heading) are moved into the
  *      first results list and the emptied lists are hidden. Content before
@@ -42,8 +43,14 @@
  *      End state: tip reads $0.00 with no dialog open.
  * IC-6 Checkout aisle. On a checkout-aisle page, press the visible
  *      "Continue to checkout" once.
- * IC-7 Timing. IC-1 to IC-6 re-run after page changes, on Back/Forward, and
- *      every 1.5 s.
+ * IC-7 Timing. IC-1 to IC-6 re-run after page changes, when an image
+ *      finishes loading, on Back/Forward, and every 1.5 s.
+ * IC-8 Label images. Instacart draws "Sponsored" as an SVG image file with a
+ *      random file name and random alt text; its other icons are inline SVG
+ *      and its photos are raster files. An SVG image file (or SVG data URI)
+ *      is a label image when, once loaded, it is at least three times wider
+ *      than tall, like a line of text. Inside a product card it also counts
+ *      before it has loaded; outside cards only after.
  * Test marker: html[data-instacart-ad-remover-version] = @version.
  */
 
@@ -51,7 +58,7 @@
   'use strict';
 
   const HIDDEN_CLASS = 'instacart-cleanup-hidden';
-  const VERSION = '91';
+  const VERSION = '92';
   const SPONSORED_TEXTS = new Set([
     'advertisingcontenthere',
     'advertisement',
@@ -112,7 +119,28 @@
     return SPONSORED_TEXTS.has(normalized) || normalized.includes('sponsored');
   }
 
+  function isSvgImage(image) {
+    const source = image.currentSrc || image.src || '';
+    if (/^data:image\/svg\+xml/i.test(source)) return true;
+
+    try {
+      return /\.svg$/i.test(new URL(source, location.href).pathname);
+    } catch {
+      return false;
+    }
+  }
+
+  function isLoadedLabelImage(image) {
+    return isSvgImage(image) &&
+      image.naturalHeight > 0 &&
+      image.naturalWidth >= 3 * image.naturalHeight;
+  }
+
   function imageHasSponsoredSignal(image) {
+    if (isSvgImage(image) && (!image.naturalHeight || isLoadedLabelImage(image))) {
+      return true;
+    }
+
     return ['alt', 'aria-label', 'title']
       .map((name) => image.getAttribute(name))
       .some(isSponsoredText);
@@ -143,6 +171,8 @@
   function isSponsoredLabel(element) {
     if (!element) return false;
 
+    if (element.matches?.('img') && isLoadedLabelImage(element)) return true;
+
     if (element.matches?.('[data-cfp-eligible]')) {
       return elementHasSponsoredSignal(element);
     }
@@ -165,7 +195,7 @@
   function sponsoredMarkers(root = document) {
     return [...root.querySelectorAll(
       'ic-nt-tag, [data-cfp-eligible], [aria-label*="sponsor" i], ' +
-      '[title*="sponsor" i], img[alt*="sponsor" i], span, p, small, div'
+      '[title*="sponsor" i], img, span, p, small, div'
     )].filter(isSponsoredLabel);
   }
 
@@ -209,9 +239,9 @@
       candidate &&
       !candidate.matches('main, [role="main"], body, html')
     ) {
-      const hasPlacementContent = Boolean(candidate.querySelector(
+      const hasPlacementContent = [...candidate.querySelectorAll(
         'img, picture, video, a[href], button'
-      ));
+      )].some((content) => content !== marker);
       const isSemanticBoundary = candidate.matches(
         'section, article, [role="region"]'
       );
@@ -605,6 +635,7 @@
     observer.observe(document.documentElement, { childList: true, subtree: true });
     scheduleCleanup();
 
+    document.addEventListener('load', scheduleCleanup, true);
     window.addEventListener('pageshow', scheduleCleanup);
     window.addEventListener('popstate', scheduleCleanup);
     window.setInterval(scheduleCleanup, 1500);
