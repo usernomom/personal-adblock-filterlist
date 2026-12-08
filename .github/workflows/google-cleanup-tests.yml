@@ -8,24 +8,29 @@ on:
       - 'tests/**'
       - 'package.json'
       - 'package-lock.json'
+      - '.githooks/**'
+      - '.github/actions/**'
+      - 'versions.json'
+      - '.github/workflows/attribution-check.yml'
       - '.github/workflows/google-cleanup-tests.yml'
   pull_request:
-    paths:
-      - '*.user.js'
-      - 'adguard-personal.txt'
-      - 'tests/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/google-cleanup-tests.yml'
+
+permissions:
+  contents: read
 
 jobs:
   deterministic:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: '24'
-          cache: npm
+          persist-credentials: false
+      - uses: ./.github/actions/pinned-tools
+        with:
+          tools: pwsh,git,node
       - run: npm ci
       - run: npm test

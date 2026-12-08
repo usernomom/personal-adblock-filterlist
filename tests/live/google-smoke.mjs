@@ -722,9 +722,11 @@ try {
     client,
     'YouTube Music delegated to bridge/uBlacklist on All',
     'https://www.google.com/search?q=youtube+music+spatial+audio',
+    // An AI answer can cite music.youtube.com with text-free links before the
+    // result itself; only the result's own link carries text.
     `(() => {
       const source = Array.from(document.querySelectorAll('a[href]')).find(a => {
-        try { return new URL(a.href, location.href).hostname === 'music.youtube.com'; }
+        try { return new URL(a.href, location.href).hostname === 'music.youtube.com' && a.textContent.trim(); }
         catch { return false; }
       });
       if (!source) return null;
