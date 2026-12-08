@@ -1,0 +1,85 @@
+name: 'Install and verify pinned tools'
+description: 'Installs pinned tools from versions.json and verifies running versions and line endings.'
+inputs:
+  tools:
+    description: 'Comma-separated list of tools to install and verify.'
+    required: false
+    default: 'pwsh,git,python,node'
+  check-eol:
+    description: 'Fail when git ls-files --eol reports any w/crlf working-tree file.'
+    required: false
+    default: 'true'
+  repo-root:
+    description: 'Folder of the checked-out repository: versions.json is read from it and the line-ending check runs inside it.'
+    required: false
+    default: '.'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Read tool pins
+      id: pins
+      shell: pwsh
+      env:
+        INPUT_TOOLS: ${{ inputs.tools }}
+        INPUT_REPO_ROOT: ${{ inputs.repo-root }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $v = Get-Content -LiteralPath (Join-Path $env:INPUT_REPO_ROOT 'versions.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $requested = @($env:INPUT_TOOLS -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
+        $installList = @($requested | Where-Object { $_ -notin @('python', 'node') })
+        $dest = if ($IsWindows) { Join-Path $env:RUNNER_TEMP 'pinned-tools' } else { Join-Path $HOME '.pinned-tools' }
+        $gitCachePath = Join-Path $dest 'git' ([string]$v.tools.git.version)
+
+        @(
+          "git-version=$($v.tools.git.version)"
+          "git-sha=$($v.tools.git.files.source.sha256)"
+          "python-version=$($v.tools.python.version)"
+          "node-version=$($v.tools.node.version)"
+          "has-git=$(($requested -contains 'git').ToString().ToLowerInvariant())"
+          "has-python=$(($requested -contains 'python').ToString().ToLowerInvariant())"
+          "has-node=$(($requested -contains 'node').ToString().ToLowerInvariant())"
+          "install-tools=$($installList -join ',')"
+          "dest=$dest"
+          "git-cache-path=$gitCachePath"
+        ) | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8NoBOM -Append
+
+    - name: Cache Linux Git build
+      if: runner.os == 'Linux' && steps.pins.outputs.has-git == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ${{ steps.pins.outputs.git-cache-path }}
+        key: pinned-git-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.git-version }}-${{ steps.pins.outputs.git-sha }}
+
+    - name: Install pinned tools
+      if: steps.pins.outputs.install-tools != ''
+      shell: pwsh
+      env:
+        INPUT_REPO_ROOT: ${{ inputs.repo-root }}
+        INSTALL_TOOLS: ${{ steps.pins.outputs.install-tools }}
+        INSTALL_DEST: ${{ steps.pins.outputs.dest }}
+      run: |
+        & "${{ github.action_path }}/install-pinned-tools.ps1" -VersionsFile (Join-Path $env:INPUT_REPO_ROOT 'versions.json') -Tools $env:INSTALL_TOOLS -Destination $env:INSTALL_DEST -PathFile $env:GITHUB_PATH
+
+    - name: Set up Python
+      if: steps.pins.outputs.has-python == 'true'
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      with:
+        python-version: ${{ steps.pins.outputs.python-version }}
+
+    - name: Set up Node
+      if: steps.pins.outputs.has-node == 'true'
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version: ${{ steps.pins.outputs.node-version }}
+
+    - name: Verify pinned versions
+      shell: pwsh
+      env:
+        INPUT_REPO_ROOT: ${{ inputs.repo-root }}
+        INPUT_TOOLS: ${{ inputs.tools }}
+        INPUT_CHECK_EOL: ${{ inputs.check-eol }}
+      run: |
+        $checkArgs = @{ VersionsFile = (Join-Path $env:INPUT_REPO_ROOT 'versions.json'); Tools = $env:INPUT_TOOLS; RepoRoot = $env:INPUT_REPO_ROOT }
+        if ($env:INPUT_CHECK_EOL -eq 'true') { $checkArgs.CheckEol = $true }
+        & "${{ github.action_path }}/check-versions.ps1" @checkArgs
