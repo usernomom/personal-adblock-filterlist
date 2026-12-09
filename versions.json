@@ -31,9 +31,8 @@
           "url": "https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz",
           "sha256": "f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f"
         },
-        "linux-x64-libcurl-dev": {
-          "url": "https://launchpadlibrarian.net/880980727/libcurl4-openssl-dev_8.5.0-2ubuntu10.16_amd64.deb",
-          "sha256": "371ce08af1c08bf5757467b306a040ea1d40de4e9c4acf20cabc3dde3c18a9b6"
+        "linux-x64-nix": {
+          "storePath": "/nix/store/yny85c6c9zy1kgyqgzyz1s08dxd9xv7i-git-minimal-2.56.1"
         },
         "win-x64-installer": {
           "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe",
