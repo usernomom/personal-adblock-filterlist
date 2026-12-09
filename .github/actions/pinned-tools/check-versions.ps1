@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 $Utf8NoBom = [Text.UTF8Encoding]::new($false)
 
 # Every tool the cloud setup script (cloud/setup-environment.sh) installs; scripts/tests/test-build-cloud-setup.ps1 keeps this list equal to the script's.
-$SetupTools = @('pwsh', 'git', 'python', 'node')
+$SetupTools = @('pwsh', 'git', 'python', 'node', 'agy')
 if ($SetupLog -and -not $PSBoundParameters.ContainsKey('Tools')) { $Tools = $SetupTools }
 
 $toolList = @(
@@ -137,6 +137,16 @@ foreach ($tool in $toolList) {
       }
       if ($got -cne $want) {
         Write-Output "VERSIONS_MISMATCH tool=node want=$want got=$got"
+        $failed = $true
+      }
+    }
+
+    'agy' {
+      $want = [string]$versions.tools.agy.version
+      $raw = Invoke-VersionProbe (Join-Path $PinnedBin 'agy') @('--version')
+      $got = if ($null -ne $raw) { $raw } else { 'missing' }
+      if ($got -cne $want) {
+        Write-Output "VERSIONS_MISMATCH tool=agy want=$want got=$got"
         $failed = $true
       }
     }
