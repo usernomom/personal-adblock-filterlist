@@ -59,6 +59,15 @@
         }
       }
     },
+    "agy": {
+      "version": "1.5.26",
+      "files": {
+        "linux-x64": {
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.26-5842117080252416/linux-x64/cli_linux_x64.tar.gz",
+          "sha256": "d89c1b6bdb55695f108265deb7c524cf1a2d93a3d325d23376b0c53c385f90b0"
+        }
+      }
+    },
     "rust": {
       "version": "1.100.1",
       "rustup": "1.29.3",
