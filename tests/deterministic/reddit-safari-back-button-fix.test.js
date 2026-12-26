@@ -27,24 +27,13 @@ function makeDom(url, options = {}) {
     const calls = {
         close: 0,
         forward: 0,
-        replaceState: [],
         timers: [],
     };
 
     dom.window.performance.getEntriesByType = type =>
         type === 'navigation' ? [{ type: navigationType }] : [];
 
-    let currentHistoryLength = historyLength;
-    Object.defineProperty(dom.window.history, 'length', {
-        configurable: true,
-        get: () => currentHistoryLength,
-    });
-
-    const originalReplaceState = dom.window.history.replaceState.bind(dom.window.history);
-    dom.window.history.replaceState = (state, title, nextUrl) => {
-        calls.replaceState.push(nextUrl);
-        return originalReplaceState(state, title, nextUrl);
-    };
+    Object.defineProperty(dom.window.history, 'length', { value: historyLength });
 
     dom.window.close = () => {
         calls.close += 1;
@@ -60,14 +49,7 @@ function makeDom(url, options = {}) {
 
     beforeScript(dom.window);
     dom.window.eval(source);
-    return { dom, calls, setHistoryLength: value => { currentHistoryLength = value; } };
-}
-
-function runNextTimer(h) {
-    const timer = h.calls.timers.shift();
-    assert.ok(timer, 'expected a pending timer');
-    timer.fn();
-    return timer.delay;
+    return { dom, calls };
 }
 
 test('ordinary Reddit navigation is untouched', () => {
@@ -78,104 +60,81 @@ test('ordinary Reddit navigation is untouched', () => {
     assert.equal(h.calls.close, 0);
     assert.equal(h.calls.forward, 0);
     assert.deepEqual(h.calls.timers, []);
-    assert.equal(h.dom.window.document.documentElement.getAttribute('data-reddit-safari-backfix-version'), '1.4.12-macaque-clean');
+    assert.equal(h.dom.window.document.documentElement.getAttribute('data-reddit-safari-backfix-version'), '1.4.13-macaque-clean');
     h.dom.window.close();
 });
 
-test('short back_forward trap schedules in-tab escape without closing another Safari tab', () => {
-    const h = makeDom('https://www.reddit.com/r/test/', {
-        navigationType: 'back_forward',
-        historyLength: 2,
-    });
+const POST = 'https://www.reddit.com/r/test/comments/1/post/';
+const CHALLENGE_COPY = `${POST}?solution=x&js_challenge=1&jsc_token=y&jsc_orig_r=`;
 
-    assert.equal(h.calls.close, 0);
+// The tab's sessionStorage after leaving each of these pages in turn.
+function storageAfterLeaving(...urls) {
+    let stored = {};
+    for (const url of urls) {
+        const h = makeDom(url, { beforeScript: window => Object.assign(window.sessionStorage, stored) });
+        h.dom.window.dispatchEvent(new h.dom.window.PageTransitionEvent('pagehide', { persisted: false }));
+        stored = { ...h.dom.window.sessionStorage };
+        h.dom.window.close();
+    }
+    return stored;
+}
+
+function backTo(url, stored, options = {}) {
+    return makeDom(url, {
+        navigationType: 'back_forward',
+        ...options,
+        beforeScript: window => Object.assign(window.sessionStorage, stored),
+    });
+}
+
+function assertEscapes(h) {
     assert.equal(h.dom.window.document.documentElement.getAttribute('data-reddit-safari-backfix-action'), 'blank-replace');
-    assert.equal(h.calls.forward, 0);
-    assert.equal(h.calls.timers.length, 1);
-    assert.equal(h.calls.timers[0].delay, 500);
+    assert.deepEqual(h.calls.timers.map(timer => timer.delay), [500]);
+    assert.equal(h.calls.close, 0);
     assert.equal(h.calls.forward, 0);
     h.dom.window.close();
-});
+}
 
-test('Safari back-forward cache restore handles a short history when navigation type remains navigate', () => {
-    const h = makeDom('https://www.reddit.com/r/test/', {
-        navigationType: 'navigate',
-        historyLength: 2,
-    });
-    assert.equal(h.calls.close, 0);
-    h.dom.window.dispatchEvent(new h.dom.window.PageTransitionEvent('pageshow', { persisted: true }));
-    assert.equal(h.calls.close, 0);
-    assert.equal(h.calls.timers[0].delay, 500);
-    assert.equal(h.calls.forward, 0);
-    h.dom.window.close();
-});
-
-test('return marker recognizes Safari Back when navigation type stays navigate and pageshow is not persisted', () => {
-    const h = makeDom('https://www.reddit.com/r/test/', {
-        navigationType: 'navigate', historyLength: 1,
-    });
-    h.dom.window.dispatchEvent(new h.dom.window.Event('pagehide'));
-    h.setHistoryLength(2);
-    h.dom.window.dispatchEvent(new h.dom.window.PageTransitionEvent('pageshow', { persisted: false }));
-    assert.equal(h.calls.timers.length, 1);
-    assert.equal(h.calls.timers[0].delay, 500);
-    assert.equal(h.calls.forward, 0);
-    assert.equal(h.calls.close, 0);
-    h.dom.window.close();
-});
-
-test('longer back_forward history is not treated as the short trap', () => {
-    const h = makeDom('https://www.reddit.com/r/test/', {
-        navigationType: 'back_forward',
-        historyLength: 3,
-    });
-    assert.equal(h.calls.close, 0);
-    assert.equal(h.calls.forward, 0);
+function assertUntouched(h) {
+    assert.equal(h.dom.window.document.documentElement.getAttribute('data-reddit-safari-backfix-action'), null);
     assert.deepEqual(h.calls.timers, []);
     h.dom.window.close();
+}
+
+test('Back from the challenge copy of the same page escapes the trap', () => {
+    assertEscapes(backTo(POST, storageAfterLeaving(POST, CHALLENGE_COPY)));
 });
 
-test('challenge parameters are scrubbed before handling a short trap', () => {
-    const h = makeDom('https://www.reddit.com/r/test/?solution=x&js_challenge=1&token=y&jsc_orig_r=z&keep=1', {
-        navigationType: 'back_forward',
-        historyLength: 2,
-    });
-
-    assert.equal(h.calls.close, 0);
-    assert.equal(h.calls.replaceState.length, 2);
-    assert.equal(h.calls.replaceState[1], '/r/test/?keep=1');
-    assert.equal(h.dom.window.location.search, '?keep=1');
-    h.dom.window.close();
+test('Back from the challenge copy into the back-forward cache escapes the trap', () => {
+    const h = makeDom(POST);
+    Object.assign(h.dom.window.sessionStorage, storageAfterLeaving(CHALLENGE_COPY));
+    h.dom.window.dispatchEvent(new h.dom.window.PageTransitionEvent('pageshow', { persisted: true }));
+    assertEscapes(h);
 });
 
-
-test('same-path challenge redirect cannot reuse a departure marker from another history entry', () => {
-    const h = makeDom('https://www.reddit.com/r/test/?js_challenge=1', {
-        historyLength: 2,
-        beforeScript(window) {
-            window.sessionStorage.setItem('reddit-safari-backfix-return', JSON.stringify({
-                path: '/r/test/', historyLength: 1, entryId: 'previous-entry',
-            }));
-        },
-    });
-    assert.equal(h.calls.timers.length, 0);
-    assert.equal(h.dom.window.document.documentElement.getAttribute('data-reddit-safari-backfix-action'), null);
-    assert.notEqual(h.dom.window.history.state.__redditSafariBackfixEntry, 'previous-entry');
-    h.dom.window.close();
+test('Back from the challenge copy is left alone when the tab has a longer history', () => {
+    assertUntouched(backTo(POST, storageAfterLeaving(POST, CHALLENGE_COPY), { historyLength: 3 }));
 });
 
-test('restored history entry recognizes Back across document reloads and preserves site state', () => {
-    const h = makeDom('https://www.reddit.com/r/test/', {
-        beforeScript(window) {
-            window.history.replaceState(window.JSON.parse('{"siteValue":42,"__redditSafariBackfixEntry":"restored-entry"}'), '');
-            window.sessionStorage.setItem('reddit-safari-backfix-return', JSON.stringify({
-                path: '/r/test/', historyLength: 1, entryId: 'restored-entry',
-            }));
-        },
-    });
-    assert.equal(h.calls.timers.length, 1);
-    assert.equal(h.dom.window.history.state.siteValue, 42);
-    assert.equal(h.dom.window.history.state.__redditSafariBackfixEntry, 'restored-entry');
-    h.dom.window.close();
+test('Back from a user profile returns to the post', () => {
+    assertUntouched(backTo(POST, storageAfterLeaving(POST, 'https://www.reddit.com/user/someone/')));
 });
-
+
+test('Back from a user profile into the back-forward cache returns to the post', () => {
+    const h = makeDom(POST);
+    Object.assign(h.dom.window.sessionStorage, storageAfterLeaving('https://www.reddit.com/user/someone/'));
+    h.dom.window.dispatchEvent(new h.dom.window.PageTransitionEvent('pageshow', { persisted: true }));
+    assertUntouched(h);
+});
+
+test('Back from another site returns to the post', () => {
+    assertUntouched(backTo(POST, storageAfterLeaving(POST)));
+});
+
+test('Back from another site returns to a challenge copy that is the first page of its tab', () => {
+    assertUntouched(backTo(CHALLENGE_COPY, storageAfterLeaving(CHALLENGE_COPY)));
+});
+
+test('a link from the challenge copy to the same page is not a Back', () => {
+    assertUntouched(backTo(`${POST}?sort=new`, storageAfterLeaving(CHALLENGE_COPY), { navigationType: 'navigate' }));
+});
