@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Safari Back Button Fix
 // @namespace    local.reddit.safari.backfix
-// @version      1.4.12-macaque-clean
+// @version      1.4.13-macaque-clean
 // @description  Escape Reddit's short Safari Back-history trap without closing other tabs or interfering with ordinary navigation.
 // @match        https://reddit.com/*
 // @match        https://*.reddit.com/*
@@ -17,23 +17,25 @@
  * the same change as any code change; rules change only on the owner's
  * request.
  *
- * RB-1 Back trap escape. When a top-level Reddit page is reached by Back or
- *      Forward (or restored from the back-forward cache, or returned to as
- *      the same history entry) and the tab's history has at most 2 entries,
- *      it sets data-reddit-safari-backfix-action=blank-replace and after
- *      0.5 s replaces the page with about:blank (no new history entry). At
- *      most 4 times per tab, and not within 1.2 s of the previous escape.
- * RB-2 Challenge parameters. Before escaping, the solution, js_challenge,
- *      token and jsc_orig_r parameters are removed from the current URL.
+ * RB-1 Back trap escape. Reddit answers some first visits with a challenge
+ *      page that sends itself to the same address plus js_challenge=1, so
+ *      Back from the real page leads to the same page again. When Back (or
+ *      a restore from the back-forward cache) leads a top-level Reddit page
+ *      there from its own js_challenge copy and the tab's history has at
+ *      most 2 entries, it sets
+ *      data-reddit-safari-backfix-action=blank-replace and after 0.5 s
+ *      replaces the page with about:blank (no new history entry). At most
+ *      4 times per tab, and not within 1.2 s of the previous escape.
  * RB-3 Must not act on ordinary navigation (first visits, link clicks,
- *      reloads) or on tabs with longer history, and never closes tabs.
+ *      reloads, Back from any other page) or on tabs with longer history,
+ *      and never closes tabs.
  * Test marker: html[data-reddit-safari-backfix-version] = @version.
  */
 
 (() => {
     'use strict';
 
-    const VERSION = '1.4.12-macaque-clean';
+    const VERSION = '1.4.13-macaque-clean';
     function publishVersion() {
         document.documentElement?.setAttribute('data-reddit-safari-backfix-version', VERSION);
     }
@@ -47,37 +49,11 @@
         escapeDelayMs: 500,
         minMsBetweenActions: 1200,
         maxActionsPerTab: 4,
-        cleanChallengeParams: true,
     });
 
-    const CHALLENGE_PARAMS = Object.freeze([
-        'solution',
-        'js_challenge',
-        'token',
-        'jsc_orig_r',
-    ]);
-
     const RETURN_MARKER_KEY = 'reddit-safari-backfix-return';
-    const ENTRY_ID_KEY = '__redditSafariBackfixEntry';
-
-    function currentEntryId() {
-        try {
-            const state = history.state;
-            if (state !== null && (typeof state !== 'object' || Array.isArray(state) ||
-                (Object.getPrototypeOf(state) !== Object.prototype &&
-                 Object.getPrototypeOf(state) !== null))) return null;
-            if (typeof state?.[ENTRY_ID_KEY] === 'string') return state[ENTRY_ID_KEY];
-            const id = globalThis.crypto?.randomUUID?.() ||
-                `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-            history.replaceState({ ...state, [ENTRY_ID_KEY]: id }, '');
-            return id;
-        } catch (_) {
-            return null;
-        }
-    }
-    // Tag the actual history entry. Session storage alone cannot distinguish
-    // Back from a same-path redirect, or from a newly opened tab.
-    currentEntryId();
+    // Read before Reddit's own code can rewrite the address.
+    const isChallengeCopy = new URLSearchParams(location.search).has('js_challenge');
     let lastActionAt = 0;
     let actionCount = 0;
 
@@ -131,64 +107,21 @@
     }
 
     function rememberDeparture() {
+        if (!isChallengeCopy) return;
         try {
-            sessionStorage.setItem(RETURN_MARKER_KEY, JSON.stringify({
-                path: location.pathname, historyLength: historyLength(), entryId: currentEntryId()
-            }));
+            sessionStorage.setItem(RETURN_MARKER_KEY, location.pathname);
         } catch (_) {}
     }
 
     function consumeDepartureMarker() {
         try {
-            const raw = sessionStorage.getItem(RETURN_MARKER_KEY);
+            const path = sessionStorage.getItem(RETURN_MARKER_KEY);
             sessionStorage.removeItem(RETURN_MARKER_KEY);
-            if (!raw) return false;
-            const prior = JSON.parse(raw);
-            const entryId = currentEntryId();
-            return entryId !== null && prior.entryId === entryId &&
-                prior.path === location.pathname && historyLength() > prior.historyLength;
+            return !isChallengeCopy && path === location.pathname;
         } catch (_) {
             return false;
         }
     }
-
-    function cleanUrl(rawUrl) {
-        try {
-            const url = new URL(String(rawUrl), location.href);
-            if (!isRedditHost(url.hostname)) return rawUrl;
-            for (const name of CHALLENGE_PARAMS) {
-                url.searchParams.delete(name);
-            }
-            return url.origin === location.origin
-                ? `${url.pathname}${url.search}${url.hash}`
-                : url.href;
-        } catch (_) {
-            return rawUrl;
-        }
-    }
-
-    function hasChallengeParams(rawUrl = location.href) {
-        try {
-            const url = new URL(String(rawUrl), location.href);
-            return CHALLENGE_PARAMS.some(name => url.searchParams.has(name));
-        } catch (_) {
-            return false;
-        }
-    }
-
-    function replaceChallengeUrlWithCleanUrl() {
-        if (!CONFIG.cleanChallengeParams || !hasChallengeParams()) return false;
-        const cleaned = cleanUrl(location.href);
-        try {
-            history.replaceState(history.state, '', cleaned);
-            log('cleaned challenge URL', cleaned);
-            return true;
-        } catch (error) {
-            log('replaceState failed', String(error));
-            return false;
-        }
-    }
-
     function shouldTreatAsTrap(restoredFromCache = false) {
         return (
             isTopWindow() &&
@@ -216,15 +149,12 @@
 
         actionCount += 1;
         lastActionAt = now;
-        replaceChallengeUrlWithCleanUrl();
-
         escapeToBlank();
     }
 
     function main(event) {
-        const returnedFromHistory = (event?.type === 'pageshow' && event.persisted === true) ||
-            consumeDepartureMarker();
-        if (!shouldTreatAsTrap(returnedFromHistory)) return;
+        const leftChallengeCopy = consumeDepartureMarker();
+        if (!leftChallengeCopy || !shouldTreatAsTrap(event?.persisted === true)) return;
         actOnTrap();
     }
 
