@@ -252,6 +252,11 @@ async function installIntoNeon(script) {
       const expected = `${script.name}, ${script.version}`;
       const clicked = await clickInstallButton(page.evaluate, expected);
       await sleep(2000);
+      // Violentmonkey's worker can keep the old code in memory after an install
+      // (usernomom/agent-setup#214); closed, it starts again and reads the new code.
+      const worker = (await listTargets()).find(target =>
+        target.type === 'service_worker' && target.url.startsWith(VIOLENTMONKEY));
+      if (worker) await closeTarget(worker.id);
       return clicked;
     } finally {
       page.close();

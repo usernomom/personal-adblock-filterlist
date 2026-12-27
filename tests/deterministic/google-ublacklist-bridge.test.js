@@ -1003,6 +1003,86 @@ test('a name-only Substack web result takes substack.com from the built-in list'
     h.close();
 });
 
+const mislabelled = require('../fixtures/google-mobile-mislabelled-site.json');
+
+test('a Facebook video that Google labels with its own title takes facebook.com from the site icon in its data', async () => {
+    // Regression 2026-12-27: the card and its data never name Facebook, so it
+    // was released past the owner's uBlacklist rule.
+    const h = createHarness({
+        userAgent: MOBILE_UA,
+        html: `<div id="rso">${mislabelled.facebookRoot}</div>` +
+            inlineDataScript({ [mislabelled.facebookEntryKey]: mislabelled.facebookEntry }),
+    });
+    await settle(h);
+
+    const root = h.document.querySelector('#rso > .sHEJob');
+    const proxy = proxyOf(root);
+    assert.ok(proxy, 'the icon identifies the site');
+    assert.equal(proxy.href, 'https://facebook.com/');
+    assert.equal(proxy.parentElement.getAttribute('data-ub-google-bridge-inferred'), 'site-icon');
+    assert.ok(matchesUBlacklistPattern('*://*.facebook.com/*', proxy.href), 'a whole-site Facebook rule matches it');
+    assert.equal(root.hasAttribute('data-ub-google-bridge-unresolved'), false);
+    assert.deepEqual(learned(h), {}, 'the title is not learned as a site name');
+    assert.deepEqual(h.requests, []);
+    h.close();
+});
+
+test('a qualifier after a title is not read as a handle of the site the icon names', async () => {
+    const entry = Array(32).fill(null);
+    entry[31] = ['Moon base tour', 'Snippet', 'Moon base tour', mislabelled.instagramIcon];
+    const h = createHarness({
+        userAgent: MOBILE_UA,
+        html: '<div id="rso">' +
+            organicCard({ id: 'reel', goto: '/goto?url=icon-instagram', site: 'Moon base tour · yesterday', meta: '1K+ likes', entryKey: 'icon-instagram-entry' }) +
+            `</div>${inlineDataScript({ 'icon-instagram-entry': entry })}`,
+    });
+    await settle(h);
+
+    assert.equal(proxyOf(h.document.getElementById('reel'))?.href, 'https://instagram.com/');
+    h.close();
+});
+
+test('a Videos tab card gives its site name although its video length comes first', async () => {
+    // Regression 2026-12-27: "1:58" was read as the site name, so correctly
+    // named YouTube, Facebook and Reddit videos were released.
+    const h = createHarness({
+        userAgent: MOBILE_UA,
+        url: 'https://www.google.com/search?q=bridge-regression&udm=7',
+        // An entry without an icon, so only the shown name can identify the site.
+        html: `<div id="rso">${mislabelled.videosTabRoot}</div>` +
+            inlineDataScript({ b4Axa4GPK67hruEP49LemQI13: ['entry'] }),
+    });
+    await settle(h);
+
+    const proxy = proxyOf(h.document.querySelector('#rso > .Ww4FFb'));
+    assert.equal(proxy?.href, 'https://reddit.com/');
+    assert.equal(proxy.parentElement.getAttribute('data-ub-google-bridge-inferred'), 'site-list');
+    h.close();
+});
+
+test('a blocked video with key moments is never released before its title link is read', async () => {
+    // Found live 2026-12-27: the card's first link, its thumbnail, says
+    // nothing about the site while the card holds key-moment links too.
+    const h = createHarness({
+        userAgent: MOBILE_UA,
+        url: 'https://www.google.com/search?q=bridge-regression&udm=7',
+        html: `<div id="rso"></div>${inlineDataScript({ b4Axa4GPK67hruEP49LemQI13: ['entry'] })}`,
+    });
+    installFakeUBlacklist(h, { blocked: ['reddit.com'] });
+    await settle(h);
+
+    const holder = h.document.createElement('div');
+    holder.innerHTML = mislabelled.videosTabRoot.replace(/<\/div>$/, '<a href="/goto?url=key-moment">From 00:37</a></div>');
+    const root = holder.firstElementChild;
+    h.document.getElementById('rso').append(root);
+    await settleBatch(h);
+
+    assert.equal(proxyOf(root)?.href, 'https://reddit.com/');
+    assert.equal(root.getAttribute('data-ub-block'), '1');
+    assert.equal(root.hasAttribute('data-ub-google-bridge-exposed'), false);
+    h.close();
+});
+
 test('page data beats the site list, and lookalike or short-name hosts never teach or override a listed name', async () => {
     const h = createHarness({
         userAgent: MOBILE_UA,
