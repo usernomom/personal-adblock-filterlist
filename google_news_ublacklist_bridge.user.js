@@ -4,7 +4,7 @@
 // @author       nobody
 // @description  Restore real Google result destinations so uBlacklist can filter opaque /goto results reliably, including Safari/iOS layouts.
 // @license      MIT
-// @version      13.3.7
+// @version      13.3.8
 // @downloadURL  https://raw.githubusercontent.com/usernomom/personal-adblock-filterlist/main/google_news_ublacklist_bridge.user.js
 // @updateURL    https://raw.githubusercontent.com/usernomom/personal-adblock-filterlist/main/google_news_ublacklist_bridge.user.js
 // @match        https://*.google.com/search*
@@ -37,25 +37,32 @@
  *      been parsed: the built-in site list KNOWN_SITES (Instagram, Facebook,
  *      X, YouTube, TikTok, LinkedIn, Pinterest, Threads, Reddit;
  *      owner-approved 2026-10-30; Quora and Substack added 2026-11-07, as
- *      their name-only cards leaked past the owner's rules) for those names;
+ *      their name-only cards leaked past the owner's rules), first by the
+ *      site icon in the result's inline entry ([31][3], owner-approved
+ *      2026-12-27: Google labels some Facebook videos with their own title),
+ *      then by those names; a site that changes its icon is known by name
+ *      only until the list has the new one, and Substack newsletters with
+ *      icons of their own always are;
  *      for other names, the domain learned on this page; else the result is
  *      released (UB-4). A
  *      name is learned, in page memory only, from a result resolved by one
  *      of the result-bound sources above (embedded data, displayed or
  *      data-curl URL, inline domain or host, thumbnail host) whose site line
- *      ("Site · qualifier") names it, when the compacted name equals the
+ *      ("Site · qualifier", the first text outside the heading that is not a
+ *      video length) names it, when the compacted name equals the
  *      host's registrable label (the label left of the public suffix; a
  *      two-letter TLD after co, com, org, net, gov, ac or edu is a two-level
  *      suffix; names under four characters must match exactly). Listed names
  *      are never learned. The learned value is the registrable domain; a name
  *      seen with two registrable domains on one page is dropped. A qualifier
- *      adds a path only where KNOWN_SITES marks it as certainly a handle:
+ *      adds a path only after the site's own name, and only where KNOWN_SITES
+ *      marks it as certainly a handle:
  *      Instagram lowercase username -> /<handle>/, X @handle -> /<handle>,
  *      TikTok @handle -> /@<handle>, Reddit r/<name> -> /r/<name>/; anything
  *      else is host-only. Inferred hosts drop a leading www. or m. Inferred
  *      proxies carry data-ub-google-bridge-inferred = their source
- *      (inline-data, inline-host, page-host, site-list, site-name, with -path
- *      when a path was added). Whole-site rules (*://*.<domain>/*) and
+ *      (inline-data, inline-host, page-host, site-icon, site-list, site-name,
+ *      with -path when a path was added). Whole-site rules (*://*.<domain>/*) and
  *      handle or subreddit rules therefore match name-only results; exact-host
  *      rules for www. or m. and other exact-path rules do not.
  *      Embedded data is tied to a /goto link by its url= token alone; other
@@ -149,7 +156,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '13.3.7';
+    const VERSION = '13.3.8';
     const WJD_EVENT = '__UB_GOOGLE_WJD_UPDATE__';
     const SEARCH_PARAMS = new URLSearchParams(location.search);
     const IS_NEWS_TAB = SEARCH_PARAMS.get('tbm') === 'nws';
@@ -199,23 +206,25 @@
     // Last resort for name-only cards of these sites, approved by the owner on
     // 2026-10-30. Hosts verified that day by following each home page's
     // redirects (desktop user agent). handle/path: the qualifier shapes that
-    // are certainly a profile handle, and that profile's URL path.
+    // are certainly a profile handle, and that profile's URL path. icons: the
+    // iconHash of each icon Google gives the site's results, read on the
+    // iPhone on 2026-12-27.
     const KNOWN_SITES = [
-        { name: 'instagram', host: 'www.instagram.com', handle: /^([a-z0-9._]{1,30})$/, path: (h) => `/${h}/` },
-        { name: 'facebook', host: 'www.facebook.com' },
-        { name: 'x', host: 'x.com', handle: /^@([A-Za-z0-9_]{1,15})$/, path: (h) => `/${h}` },
-        { name: 'youtube', host: 'www.youtube.com' },
-        { name: 'tiktok', host: 'www.tiktok.com', handle: /^@([a-z0-9._]{2,24})$/, path: (h) => `/@${h}` },
-        { name: 'linkedin', host: 'www.linkedin.com' },
-        { name: 'pinterest', host: 'www.pinterest.com' },
-        { name: 'threads', host: 'www.threads.com' },
-        { name: 'reddit', host: 'www.reddit.com', handle: /^r\/([A-Za-z0-9_]{2,21})(?:\s|$)/, path: (h) => `/r/${h}/` },
+        { name: 'instagram', host: 'www.instagram.com', icons: ['79bbff57'], handle: /^([a-z0-9._]{1,30})$/, path: (h) => `/${h}/` },
+        { name: 'facebook', host: 'www.facebook.com', icons: ['6f5531f6'] },
+        { name: 'x', host: 'x.com', icons: ['e847b696'], handle: /^@([A-Za-z0-9_]{1,15})$/, path: (h) => `/${h}` },
+        { name: 'youtube', host: 'www.youtube.com', icons: ['2b9bbd74', 'd224a577'] },
+        { name: 'tiktok', host: 'www.tiktok.com', icons: ['3afd2797'], handle: /^@([a-z0-9._]{2,24})$/, path: (h) => `/@${h}` },
+        { name: 'linkedin', host: 'www.linkedin.com', icons: ['22223124', 'ecdae26f'] },
+        { name: 'pinterest', host: 'www.pinterest.com', icons: ['8a116e'] },
+        { name: 'threads', host: 'www.threads.com', icons: ['2d250b44'] },
+        { name: 'reddit', host: 'www.reddit.com', icons: ['91c8993d'], handle: /^r\/([A-Za-z0-9_]{2,21})(?:\s|$)/, path: (h) => `/r/${h}/` },
         // Added 2026-11-07: Quora cards in Discussions and forums and Substack
         // web results name only the site, and the page holds no URL for them.
         // Hosts as Google writes them on those sites' other results (quora.com
         // answers scripts with a bot check).
-        { name: 'quora', host: 'quora.com' },
-        { name: 'substack', host: 'substack.com' },
+        { name: 'quora', host: 'quora.com', icons: ['ab829446'] },
+        { name: 'substack', host: 'substack.com', icons: ['6a44b426'] },
     ];
     const gotoMap = new Map();
     const pendingByGoto = new Map();
@@ -226,6 +235,8 @@
     const inlineDomainByGoto = new Map();
     const inlineHostByEntry = new Map();
     const inlineHostByGoto = new Map();
+    const iconSiteByEntry = new Map();
+    const iconSiteByGoto = new Map();
     const processedEntryKeys = new Set();
     // Unresolved root -> { links, settled, entryKeys }.
     const unresolvedRoots = new Map();
@@ -641,6 +652,21 @@
         return plain.size === 1 && all.size === 1 ? [...plain][0] : '';
     }
 
+    // A short stand-in for an icon's data: URL, so KNOWN_SITES can list it.
+    function iconHash(dataURL) {
+        let hash = 5381;
+        for (let i = 0; i < dataURL.length; i += 1) hash = ((hash * 33) ^ dataURL.charCodeAt(i)) >>> 0;
+        return hash.toString(16);
+    }
+
+    // The listed site whose icon a result's inline entry carries at [31][3].
+    function iconSiteOf(entry) {
+        const icon = entry[31]?.[3];
+        if (typeof icon !== 'string') return undefined;
+        const hash = iconHash(icon);
+        return KNOWN_SITES.find((site) => site.icons.includes(hash));
+    }
+
     function captureInlineDomains(data) {
         let added = false;
         const remember = (map, key, value) => {
@@ -657,6 +683,9 @@
                 const host = domain ? '' : inlineHostOf(entry);
                 remember(inlineHostByEntry, entryKey, host);
                 remember(inlineHostByGoto, gotoKey, host);
+                const iconSite = iconSiteOf(entry);
+                remember(iconSiteByEntry, entryKey, iconSite);
+                remember(iconSiteByGoto, gotoKey, iconSite);
             } catch (_) {}
         }
         if (added) retryUnresolved();
@@ -1151,7 +1180,8 @@
     }
 
     // The site line is the root's first text outside headings and the bridge's
-    // own proxy. It is found by text, not by class: Google uses div.GkAmnd on
+    // own proxy, skipping a video's length ("6:47"), which comes first on the
+    // Videos tab. It is found by text, not by class: Google uses div.GkAmnd on
     // web results and div.Aozhyc on video results.
     function siteLine(root) {
         if (!isElement(root)) return null;
@@ -1159,7 +1189,7 @@
         let node;
         while ((node = walker.nextNode())) {
             const text = String(node.nodeValue || '').replace(/\s+/g, ' ').trim();
-            if (!text) continue;
+            if (!text || /^\d+(?::\d\d)+$/.test(text)) continue;
             const parent = node.parentElement;
             if (parent?.closest('h1, h2, h3, h4, h5, h6, [role="heading"], script, style, [data-ub-google-source-proxy]')) {
                 continue;
@@ -1319,25 +1349,28 @@
 
     // Order: result-bound page data (inline domain, inline plain host,
     // thumbnail host); once no more data can come for the root (settled),
-    // KNOWN_SITES for its names, else the name learned on this page. A qualifier adds a path only
-    // where KNOWN_SITES says it is certainly a handle of that site.
+    // KNOWN_SITES by the inline entry's icon, then by name, else the name
+    // learned on this page. A qualifier adds a path only after the site's own
+    // name, where KNOWN_SITES says it is certainly a handle of that site.
     function inferDestination(link, key, root, settled) {
         if (!canInferForLink(link)) return null;
         const line = siteLine(root);
         const inline = inlineValue(root, key, inlineDomainByEntry, inlineDomainByGoto);
         const inlineHost = inline ? '' : inlineValue(root, key, inlineHostByEntry, inlineHostByGoto);
         const thumbnail = inline || inlineHost ? '' : thumbnailOrigin(root);
+        const iconSite = inlineValue(root, key, iconSiteByEntry, iconSiteByGoto);
         const listed = line ? KNOWN_SITES.find((site) => site.name === line.name) : null;
         let origin = '';
         let source = '';
         if (inline) [origin, source] = [`https://${inline}`, 'inline-data'];
         else if (inlineHost) [origin, source] = [inlineHost, 'inline-host'];
         else if (thumbnail) [origin, source] = [thumbnail, 'page-host'];
+        else if (settled && iconSite) [origin, source] = [siteOriginOf(`https://${iconSite.host}`), 'site-icon'];
         else if (settled && listed) [origin, source] = [siteOriginOf(`https://${listed.host}`), 'site-list'];
         else if (settled && line && siteHosts.get(line.name)) [origin, source] = [siteHosts.get(line.name), 'site-name'];
         if (!origin) return null;
         const site = knownSiteFor(origin);
-        const handle = site?.handle && line ? line.qualifier.match(site.handle) : null;
+        const handle = site?.handle && line?.name === site.name ? line.qualifier.match(site.handle) : null;
         const learnFrom = source === 'inline-data' || source === 'inline-host' || source === 'page-host';
         return handle
             ? { url: `${origin}${site.path(handle[1])}`, source: `${source}-path`, learnFrom }
@@ -1497,7 +1530,9 @@
         let record = unresolvedRoots.get(root);
         const isNew = !record;
         if (isNew) {
-            record = { links: new Set(), settled: false, entryKeys: entryKeysOf(root) };
+            // All its links at once: settling on the first alone would release a
+            // result that a later link, such as its title, resolves.
+            record = { links: new Set(root.querySelectorAll(OPAQUE_LINK_SELECTOR)), settled: false, entryKeys: entryKeysOf(root) };
             unresolvedRoots.set(root, record);
         }
         record.links.add(link);
