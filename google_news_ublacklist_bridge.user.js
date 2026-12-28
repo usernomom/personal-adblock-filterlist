@@ -4,7 +4,7 @@
 // @author       nobody
 // @description  Restore real Google result destinations so uBlacklist can filter opaque /goto results reliably, including Safari/iOS layouts.
 // @license      MIT
-// @version      13.3.8
+// @version      13.3.9
 // @downloadURL  https://raw.githubusercontent.com/usernomom/personal-adblock-filterlist/main/google_news_ublacklist_bridge.user.js
 // @updateURL    https://raw.githubusercontent.com/usernomom/personal-adblock-filterlist/main/google_news_ublacklist_bridge.user.js
 // @match        https://*.google.com/search*
@@ -137,9 +137,10 @@
  *      deletes the learned-site key 13.3.0 stored. (Its page-context W_jd
  *      hook could make the page's CSP report an inline script; untested.)
  * UB-7 One result per root. An element holding more than one result (two
- *      disjoint result units - uBlacklist or bridge roots, nested .xYkm8c
- *      results, Google visual-digest *Result blocks - or one unit plus links
- *      of its own outside it; decided by structure, never layout) is never a
+ *      disjoint result units - uBlacklist or bridge roots, each picture of an
+ *      Images block included, nested .xYkm8c results, Google visual-digest
+ *      *Result blocks - or one unit plus links of its own outside it; decided
+ *      by structure, never layout) is never a
  *      bridge root or proxy owner: a link inside it is bridged on the
  *      innermost unit holding it, else on the largest subtree around it that
  *      holds no unit, and that root's destination comes only from its own
@@ -156,7 +157,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '13.3.8';
+    const VERSION = '13.3.9';
     const WJD_EVENT = '__UB_GOOGLE_WJD_UPDATE__';
     const SEARCH_PARAMS = new URLSearchParams(location.search);
     const IS_NEWS_TAB = SEARCH_PARAMS.get('tbm') === 'nws';
@@ -172,7 +173,10 @@
     const IS_VIDEOS_TAB = /[?&]udm=(7|vids)(&|$)/.test(location.search);
     const NEWS_CARD_SELECTOR = '[data-news-cluster-id]';
     const VISUAL_DIGEST_VIDEO_SELECTOR = '[data-attrid="VisualDigestVideoResult"]';
-    const KNOWN_ROOT_SELECTOR = `.vt6azd, .Ww4FFb, .sHEJob, ${NEWS_CARD_SELECTOR}, ${VISUAL_DIGEST_VIDEO_SELECTOR}, .eejeod`;
+    // The results uBlacklist's built-in Google rules and ublacklist_serpinfo.yml
+    // judge; .DyfMyc and .vCUuC are the pictures of an Images block (mobile,
+    // desktop).
+    const KNOWN_ROOT_SELECTOR = `.vt6azd, .Ww4FFb, .DyfMyc, .vCUuC, .sHEJob, ${NEWS_CARD_SELECTOR}, ${VISUAL_DIGEST_VIDEO_SELECTOR}, .eejeod`;
     const OPAQUE_LINK_SELECTOR = 'a[href*="/goto?"]';
     const DIRECT_OR_WRAPPED_LINK_SELECTOR = 'a[href^="http://"], a[href^="https://"], a[href^="//"], a[href*="/url?"]';
     const UBLACKLIST_NATIVE_URL_SELECTOR = '.UBFage, a[role="presentation"]';

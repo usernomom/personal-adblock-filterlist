@@ -7,9 +7,13 @@
     "test": "node --test --test-reporter=spec tests/deterministic/*.test.js",
     "test:live": "node tests/live/google-smoke.mjs",
     "test:full": "node tests/run-full-suite.mjs",
+    "neon:install": "node tests/live/violentmonkey.mjs",
+    "check:sites": "node tests/live/site-check.mjs",
+    "check:published": "node tests/live/check-published.mjs",
     "prepare": "git config core.hooksPath .githooks",
     "serve:google-userscript": "node tests/live/serve-userscript.mjs",
-    "serve:userscripts:lan": "node tests/live/serve-userscripts-lan.mjs"
+    "serve:userscripts:lan": "node tests/live/lan-server.mjs",
+    "serve:filter-list": "node tests/live/lan-server.mjs --filter-list"
   },
   "devDependencies": {
     "jsdom": "^30.0.1"

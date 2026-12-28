@@ -1,3 +1,4 @@
+import { attach, closeTarget, evaluate, openTarget, waitFor } from './neon.mjs';
 import { createSuite } from './suite-runner.mjs';
 
 function hostOf(value) {
@@ -21,86 +22,13 @@ function youtubeMusicDelegation(result) {
   return path;
 }
 
-const DEBUG_HOST = 'http://127.0.0.1:9223';
 const MOBILE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1';
 const MOBILE_VIEWPORT = { width: 390, height: 844, deviceScaleFactor: 3, mobile: true };
 const DESKTOP_VIEWPORT = { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false };
-const TIMEOUT_MS = 20000;
 
 function fail(message, details) {
   const suffix = details === undefined ? '' : `\n${JSON.stringify(details, null, 2)}`;
   throw new Error(`${message}${suffix}`);
-}
-
-async function fetchJson(url, options) {
-  const response = await fetch(url, options);
-  if (!response.ok) fail(`HTTP ${response.status} from ${url}`);
-  return response.json();
-}
-
-class CdpClient {
-  constructor(webSocketDebuggerUrl) {
-    this.ws = new WebSocket(webSocketDebuggerUrl);
-    this.nextId = 1;
-    this.pending = new Map();
-  }
-
-  async open() {
-    await new Promise((resolve, reject) => {
-      this.ws.addEventListener('open', resolve, { once: true });
-      this.ws.addEventListener('error', reject, { once: true });
-    });
-    this.ws.addEventListener('message', event => {
-      const message = JSON.parse(event.data);
-      if (!message.id) return;
-      const waiter = this.pending.get(message.id);
-      if (!waiter) return;
-      this.pending.delete(message.id);
-      if (message.error) waiter.reject(new Error(JSON.stringify(message.error)));
-      else waiter.resolve(message.result);
-    });
-  }
-
-  send(method, params = {}) {
-    if (this.ws.readyState !== WebSocket.OPEN) throw new Error('Browser connection is not open');
-    const id = this.nextId++;
-    const promise = new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-    });
-    const timer = setTimeout(() => {
-      const waiter = this.pending.get(id);
-      if (!waiter) return;
-      this.pending.delete(id);
-      waiter.reject(new Error(`Timed out waiting for ${method}`));
-    }, TIMEOUT_MS);
-    this.ws.send(JSON.stringify({ id, method, params }));
-    return promise.finally(() => clearTimeout(timer));
-  }
-
-  close() {
-    this.ws.close();
-  }
-}
-
-async function evaluate(client, expression) {
-  const result = await client.send('Runtime.evaluate', {
-    expression,
-    returnByValue: true,
-    awaitPromise: true,
-  });
-  if (result.exceptionDetails) fail('Page audit JavaScript threw', result.exceptionDetails);
-  return result.result?.value;
-}
-
-async function waitFor(client, expression, description, timeoutMs = TIMEOUT_MS) {
-  const started = Date.now();
-  let last;
-  while (Date.now() - started < timeoutMs) {
-    last = await evaluate(client, expression);
-    if (last) return last;
-    await new Promise(resolve => setTimeout(resolve, 250));
-  }
-  fail(`Timed out waiting for ${description}`, { last });
 }
 
 async function emulate(client, { userAgent, viewport }) {
@@ -347,9 +275,8 @@ let temporaryLinkedInRuleAdded = false;
 let cleanupTemporaryLinkedInBlock = null;
 let client;
 try {
-  target = await fetchJson(`${DEBUG_HOST}/json/new?about:blank`, { method: 'PUT' });
-  client = new CdpClient(target.webSocketDebuggerUrl);
-  await client.open();
+  target = await openTarget('about:blank');
+  client = await attach(target);
   await client.send('Page.enable');
   await client.send('Runtime.enable');
   await client.send('Network.enable');
@@ -722,11 +649,11 @@ try {
     client,
     'YouTube Music delegated to bridge/uBlacklist on All',
     'https://www.google.com/search?q=youtube+music+spatial+audio',
-    // An AI answer can cite music.youtube.com with text-free links before the
-    // result itself; only the result's own link carries text.
+    // An AI answer can cite music.youtube.com before the result itself; only
+    // the result's own link holds a result heading.
     `(() => {
       const source = Array.from(document.querySelectorAll('a[href]')).find(a => {
-        try { return new URL(a.href, location.href).hostname === 'music.youtube.com' && a.textContent.trim(); }
+        try { return new URL(a.href, location.href).hostname === 'music.youtube.com' && a.querySelector('[role="heading"][aria-level="3"], h3'); }
         catch { return false; }
       });
       if (!source) return null;
@@ -905,10 +832,11 @@ try {
   return pressed;
   });
 
-  // No Neon case checks that the bridge never requests /goto: the signed-in
-  // Neon profile is served direct result links (0 opaque /goto links on the
-  // page, 2026-10-30), so it can never exercise the bridge's /goto handling,
-  // and the extension's own requests are not on the page's CDP target. The
+  // No Neon case checks that the bridge never requests /goto: on google.com the
+  // signed-in Neon profile is served direct result links (0 opaque /goto links
+  // on the page, 2026-10-30; www.google.co.uk, where it is not signed in, serves
+  // them, 2026-12-27), and the extension's own requests are not on the page's
+  // CDP target. The
   // deterministic suite enforces the rule instead: the static source test and
   // the request recorder in google-ublacklist-bridge.test.js.
 
@@ -1018,7 +946,7 @@ try {
   if (client) client.close();
   if (target?.id) {
     try {
-      await fetch(`${DEBUG_HOST}/json/close/${target.id}`);
+      await closeTarget(target.id);
     } catch (error) {
       process.exitCode = 1;
       console.error(`FAIL could not close temporary Neon tab: ${error.message}`);

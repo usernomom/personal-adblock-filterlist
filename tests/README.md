@@ -11,13 +11,13 @@ The jsdom tests in tests/deterministic/ exercise the actual .user.js packages an
 
 ## Full suite: required for every change
 
-Every change to any userscript or to `adguard-personal.txt` must pass the whole suite before it is pushed or called done:
+Every change to any userscript must pass the whole suite before it is pushed or called done:
 
 ~~~powershell
 npm run test:full
 ~~~
 
-[`tests/run-full-suite.mjs`](run-full-suite.mjs) runs the deterministic suite, the iphone-safari-toolkit unit suite, installs every changed userscript into Violentmonkey in Opera Neon (served unmodified from the working tree, installed version verified), deploys every changed userscript into Macaque on the iPhone, then runs the live Neon suite (`tests/live/google-smoke.mjs`) and the live iPhone Safari suite (`google_regression.py`). All steps and all changed-script deployments run before failures are reported together; any failure fails the run. A changed script missing from either manager is blocking: complete its one-time installation before rerunning. The live suites currently exercise Google behavior; retain the site-specific live verification for changes to other sites. Pass `--base <ref>` to change what counts as changed (default `origin/main`).
+[`tests/run-full-suite.mjs`](run-full-suite.mjs) first checks the header of every changed userscript: the first bytes, a closed block, a name, a version higher than in the compared commit, and update addresses that are the script's own public address. A script that fails is not installed anywhere. The run then goes through the deterministic suite, the iphone-safari-toolkit unit suite, the install of every changed userscript into Violentmonkey in Opera Neon (from the working tree, version verified) and the deploy into Macaque on the iPhone. Every other script in Neon that is older than on `main` is updated from `main`. The live checks come last, each only when the change touches its site: Google in Neon (`tests/live/google-smoke.mjs`) and on the iPhone (`google_regression.py`), and Instacart and Walmart on both (`tests/live/site-check.mjs`). All steps run before failures are reported together; any failure fails the run. A changed script missing from either manager is blocking: complete its one-time installation before rerunning. The iPhone's test tab has the sign-ins of the Safari tab in front. The Google suite needs a tab that is not signed in to Google, such as a private one, because a signed-in user gets direct links and the bridge then has nothing to do. Costco Same-Day and Walmart need a tab that is signed in there. One run cannot meet both, so change a Google script and the Instacart or Walmart script in separate pushes. A change for another site needs its own live check on both devices. Pass `--base <ref>` to change what counts as changed (default `origin/main`).
 
 It is enforced by tracked Git hooks in `.githooks/`, activated by `npm ci`/`npm install` (`prepare` sets `core.hooksPath`): `pre-commit` runs the deterministic suite for any staged userscript, filter-list or test change, and `pre-push` runs the full suite on exactly the pushed commit only when the push changes a userscript. `pre-push` also refuses every direct push to `main` (a branch push, `HEAD:main`, a deletion, or a batch containing `main`); changes reach `main` only through a pull request. The pushed commit must be checked out with no tracked or untracked changes. Never bypass them with `--no-verify`. If the iPhone or Neon cannot be reached, the change is not done.
 
@@ -32,20 +32,33 @@ When a problem shows up while browsing, it is troubleshot on the phone with the 
 For an already-installed Macaque script, deploy the current working-tree source through the private toolkit rather than using Safari's native `.user.js` interception path:
 
 ~~~powershell
+$env:USERSCRIPT_REPO = '<path of the working copy>'   # otherwise deploy takes the script from the clone beside the toolkit
 Set-Location G:\GitHub\iphone-safari-toolkit
 python tests/ios/iphone.py deploy <script.user.js>
 ~~~
 
 The toolkit updates the existing Macaque record through Remote Manager and fresh-sync verifies the stored source on the phone. If more than one paired iPhone is reachable, pass `--udid <device-udid>`; otherwise use automatic discovery. The repository source remains canonical.
 
-The development server remains available in this production userscript checkout for explicit localhost/LAN serving or temporary development telemetry:
+## Commands for one step
+
+Each command prints one line per script or page, names what failed and then exits with 1.
 
 ~~~powershell
-npm run serve:userscripts:lan
+npm run neon:install -- <script.user.js>          # install or update the working copy in Violentmonkey in Neon, then update every script there that is older than on main
+npm run check:sites -- [instacart|walmart] [--neon|--iphone]   # check the installed scripts on the live sites; without arguments, all of them
+npm run check:published -- <script.user.js>       # wait up to 6 minutes until the public address serves the working copy's version; without a name, every script
+npm run serve:userscripts:lan                     # offer the working copy on the home network
+npm run serve:filter-list                         # also open a link on the iPhone that adds the filter list to AdGuard, and wait for its fetch
 ~~~
 
-It serves the working-tree userscript with no-cache headers and rewrites only the served development download/update URLs to the LAN host. Committed source metadata continues to point to canonical GitHub URLs. Do not use this LAN/native-Macaque interception route as the normal edit/update loop; that interception path has produced appended-HTML source corruption. For a genuinely new Macaque script with no installed record, follow the toolkit's documented one-time/manual installation fallback and verify the resulting installed source.
+`check:sites` reports PASS, FAIL or BLOCKED for each page. BLOCKED means that a robot check, a missing sign-in or an unreachable device stopped the check. When Instacart serves no ad, the check passes and says that hiding was not tested. The iPhone checks only Costco Same-Day for Instacart, because the toolkit cannot confirm a sign-in on instacart.ca.
 
-## Desktop live checks
+`npm run test:live` is the live Google check in Neon by itself. It does not substitute for physical Safari validation.
 
-npm run test:live remains a separate Opera Neon / Violentmonkey check for live Google. It requires the configured desktop browser profile and installed scripts. It does not substitute for physical Safari validation.
+### Home-network server
+
+`serve:userscripts:lan` starts the server in the background on port 8767, proves that a phone can reach every script (Windows Firewall, address, version), prints the addresses and ends. The server stops by itself 4 hours after the last successful check; run the command again to renew them, or with `-- --stop` to end it. While it belongs to another working copy, the command says which one and changes nothing. It serves scripts with no-cache headers and puts its own address into the served download and update addresses; the files keep their GitHub addresses. Requests to `/__userscript_log` are written to a log for temporary development telemetry.
+
+`serve:filter-list` needs two taps on the iPhone: Continue in Safari's warning about the plain http address, then the link. AdGuard then shows the list as "Temporary list from the PC" beside the published one, and both apply. After a revision, run it with `-- --again` and then refresh AdGuard's filters on the iPhone; it reports the new fetch. A fetch by Safari does not count.
+
+Do not use the server or Safari's own `.user.js` route for the normal edit and update loop; that route has added HTML to the stored source. For a new Macaque script, follow the toolkit's one-time manual installation and verify the installed source.
