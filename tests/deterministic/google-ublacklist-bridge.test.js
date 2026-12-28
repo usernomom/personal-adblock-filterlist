@@ -1410,6 +1410,42 @@ test('a Videos carousel is never blocked on one of its videos: each video is jud
     h.close();
 });
 
+// Trimmed from Google's pages for q=how to tie a tie, signed out, 2026-12-27:
+// the All tab's Images block, whose picture tiles are uBlacklist results of
+// their own (uBlacklist's built-in Google rules, "Images", read each tile's
+// first link).
+for (const { layout, userAgent, block, tile } of [
+    { layout: 'mobile', userAgent: MOBILE_UA, block: 'Ww4FFb vt6azd', tile: 'DyfMyc' },
+    { layout: 'desktop', userAgent: '', block: 'SLPe5b M8OgIe', tile: 'vCUuC m3LIae' },
+]) {
+    test(`the ${layout} Images block is never blocked on one of its pictures: each picture is judged alone`, async () => {
+        const picture = (id) => `<div id="${id}" class="${tile}"><div data-attrid="images universal"><img alt="" src="data:image/gif;base64,AA==">` +
+            `<a href="/goto?url=${id}"></a><span class="Yt787">How to Tie a Tie</span></div></div>`;
+        const h = createHarness({
+            userAgent,
+            html: `<div id="rso"><div class="MjjYud"><div id="images" class="${block}"><div id="images-header" role="heading" aria-level="2">Images</div>` +
+                `${['p1', 'p2', 'p3'].map(picture).join('')}</div></div></div>`,
+            wjd: {
+                ...mapping('/goto?url=p1', 'https://www.youtube.com/watch?v=4bodEvwNMKI'),
+                ...mapping('/goto?url=p2', 'https://www.wikihow.com/Tie-a-Tie'),
+                ...mapping('/goto?url=p3', 'https://bespokeunit.com/suits/ties/how-to-tie/'),
+            },
+            url: 'https://www.google.com/search?q=how+to+tie+a+tie',
+            sizes: { images: 300 },
+        });
+        installFakeUBlacklist(h, { blocked: ['youtube.com'], roots: `.Ww4FFb, .vt6azd, .${tile.split(' ')[0]}` });
+        await settleAll(h);
+        const $ = (id) => h.document.getElementById(id);
+
+        assert.equal($('images').hasAttribute('data-ub-block'), false, 'the block must not be blocked');
+        assert.equal(proxyOf($('images')), null, 'the block must not own a proxy');
+        assert.equal($('p1').getAttribute('data-ub-block'), '1', 'the YouTube picture is blocked on its own');
+        for (const id of ['images-header', 'p2', 'p3']) assert.equal(shownThroughAncestors(h, $(id)), true, `${id} stays visible`);
+        assert.deepEqual(overBroadBlocks(h), []);
+        h.close();
+    });
+}
+
 // ---- 13.3.5: /goto data tied by the url= token; faviconV2 sites ----
 // Trimmed from the 2026-10-30 16:05 iPhone capture (q=taylor swift,
 // diag-instagram-1334 load3). Google appends the page's gsessionid to every
