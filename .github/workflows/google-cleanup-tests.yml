@@ -11,7 +11,6 @@ on:
       - '.githooks/**'
       - '.github/actions/**'
       - 'versions.json'
-      - '.github/workflows/attribution-check.yml'
       - '.github/workflows/google-cleanup-tests.yml'
   pull_request:
 
