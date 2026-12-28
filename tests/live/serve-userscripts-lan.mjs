@@ -1,19 +1,16 @@
+/** The server process that lan-server.mjs starts, checks and stops. */
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { repo, temporaryList } from './userscripts.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const host = process.env.USERSCRIPT_DEV_HOST || '0.0.0.0';
-const port = Number(process.env.USERSCRIPT_DEV_PORT || 8767);
-const liveLog = process.env.USERSCRIPT_LIVE_LOG || path.join(os.tmpdir(), 'userscript-live.log');
-const requestLog = process.env.USERSCRIPT_HTTP_LOG || path.join(os.tmpdir(), 'userscript-http.log');
+const { port, stateFile, liveLog, requestLog } = JSON.parse(process.argv[2]);
 const maxLogBody = 1024 * 1024;
 
-for (const file of [liveLog, requestLog]) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-}
+setInterval(() => {
+    if (Date.now() > JSON.parse(fs.readFileSync(stateFile, 'utf8')).stopsAt) process.exit();
+}, 60 * 1000);
 
 function headers(contentType = 'text/plain; charset=utf-8') {
     return {
@@ -61,6 +58,17 @@ function safeSourceName(pathname) {
 }
 
 const server = http.createServer((req, res) => {
+    let sha256;
+    const send = (type, body) => {
+        sha256 = createHash('sha256').update(body).digest('hex');
+        res.writeHead(200, { ...headers(type), 'Content-Length': Buffer.byteLength(body) });
+        res.end(req.method === 'HEAD' ? undefined : body);
+    };
+    res.on('finish', () => fs.appendFileSync(requestLog, JSON.stringify({
+        at: new Date().toISOString(), from: req.socket.remoteAddress, method: req.method, path: req.url,
+        status: res.statusCode, agent: req.headers['user-agent'], sha256,
+    }) + '\n'));
+
     let url;
     try {
         url = new URL(req.url, 'http://local.invalid');
@@ -69,7 +77,6 @@ const server = http.createServer((req, res) => {
         res.end('Bad URL');
         return;
     }
-    fs.appendFileSync(requestLog, new Date().toISOString() + ' ' + req.method + ' ' + url.pathname + '\n');
 
     if (req.method === 'OPTIONS' && url.pathname === '/__userscript_log') {
         res.writeHead(204, {
@@ -98,37 +105,36 @@ const server = http.createServer((req, res) => {
         res.end('Method not allowed');
         return;
     }
+    if (url.pathname === '/__userscript_server') return send('text/plain; charset=utf-8', String(process.pid));
+    if (url.pathname === '/filter-list') {
+        const list = encodeURIComponent('http://' + req.headers.host + '/adguard-personal.txt');
+        return send('text/html; charset=utf-8',
+            '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
+            '<title>Temporary filter list</title><p style="font:20px system-ui;margin:2em">' +
+            '<a href="adguard:subscribe?location=' + list + '&amp;title=Temporary%20list%20from%20the%20PC">' +
+            'Add the temporary filter list to AdGuard</a></p>');
+    }
+    if (url.pathname === '/adguard-personal.txt') return send('text/plain; charset=utf-8', temporaryList());
     const target = safeSourceName(url.pathname);
     if (!target) {
         res.writeHead(404, headers());
         res.end('Not found');
         return;
     }
-    fs.readFile(path.join(root, target.sourceName), 'utf8', (error, source) => {
+    fs.readFile(path.join(repo, target.sourceName), 'utf8', (error, source) => {
         if (error) {
             res.writeHead(404, headers());
             res.end('Not found');
             return;
         }
-        const requestHost = req.headers.host || (host + ':' + port);
-        const localized = localizeMetadata(source, requestHost, target.sourceName);
+        const localized = localizeMetadata(source, req.headers.host, target.sourceName);
         if (!localized) {
             res.writeHead(500, headers());
             res.end('Metadata block not found');
             return;
         }
-        const body = target.metadataOnly ? metadataBlock(localized) + '\n' : localized;
-        res.writeHead(200, {
-            ...headers('text/javascript; charset=utf-8'),
-            'Content-Length': Buffer.byteLength(body),
-        });
-        res.end(req.method === 'HEAD' ? undefined : body);
+        send('text/javascript; charset=utf-8', target.metadataOnly ? metadataBlock(localized) + '\n' : localized);
     });
 });
 
-server.listen(port, host, () => {
-    console.log('USERSCRIPT_LAN_DEV http://' + host + ':' + port);
-    console.log('Working tree: ' + root);
-    console.log('Live log: ' + liveLog);
-    console.log('Request log: ' + requestLog);
-});
+server.listen(port, '0.0.0.0');
