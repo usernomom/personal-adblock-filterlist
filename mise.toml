@@ -1,0 +1,8 @@
+[tools]
+powershell = "7.6.10"
+"conda:git" = {version="2.56.1",os=["linux"]}
+"github:git-for-windows/git" = {version="2.56.1.windows.2",os=["windows"],matching_regex="^MinGit-[0-9.]+-64-bit[.]zip$",bin_path="cmd"}
+node = "24.19.0"
+
+[tool_config]
+locked = true
