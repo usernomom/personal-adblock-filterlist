@@ -2,7 +2,7 @@
 ! Title: Personal AdGuard Filter List
 ! Description: Personal cosmetic, scriptlet, and network filters organized by website.
 ! Homepage: https://github.com/usernomom/personal-adblock-filterlist
-! Version: 2026.12.29.1
+! Version: 2027.01.01.1
 ! Expires: 1 day
 
 ! Walmart.ca
@@ -99,8 +99,8 @@ reddit.com##div[id^="t3_"][id$="_related"]
 
 ! Reuters
 ! Reuters loads Ad-Shield, which puts blocked ads back: it renames the ad blocks so that no hiding rule matches them, and moves to new domains faster than filter lists add them.
-! So no other site may run scripts or load data here except the ones named below, which run the DataDome robot check, cookie consent, video, market data, podcasts, comments and X posts.
-*$script,xmlhttprequest,third-party,domain=reuters.com,denyallow=captcha-delivery.com|cookielaw.org|onetrust.com|jwplayer.com|jwpcdn.com|thecontentserver.com|elements.video|reuters.tv|cmfyapp.com|megaphone.fm|viafoura.co|viafoura.net|twitter.com|x.com|twimg.com
+! So no other site may run scripts or load data here except the ones named below, which run the DataDome robot check, cookie consent, video, market data, podcasts, comments, X posts and live coverage (Arena, which sends new posts through Firestore).
+*$script,xmlhttprequest,third-party,domain=reuters.com,denyallow=captcha-delivery.com|cookielaw.org|onetrust.com|jwplayer.com|jwpcdn.com|thecontentserver.com|elements.video|reuters.tv|cmfyapp.com|megaphone.fm|viafoura.co|viafoura.net|twitter.com|x.com|twimg.com|arena.im|getarena.im|firestore.googleapis.com
 reuters.com#?#div[data-testid="primary-video"]
 reuters.com###fusion-app > header:nth-child(4)
 reuters.com###fusion-app > div.breaking-news__container__Qi2iG:nth-child(6)
